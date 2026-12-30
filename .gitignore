@@ -39,3 +39,18 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# art: preview pictures and leftovers. The scripts in /art rebuild them
+/art/renders/
+/art/v1/
+__pycache__/
+*.pyc
+*.blend1
+
+# local Claude settings
+.claude/settings.local.json
+.claude/worktrees/
+
+# rebuilt by art/build_fighters.py and art/rig_rewind.py
+/art/*.blend
+/art/*.glb
