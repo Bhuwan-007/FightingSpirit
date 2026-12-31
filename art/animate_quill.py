@@ -21,6 +21,7 @@ ar.GUARD.clear(); ar.GUARD.update(GUARD)
 # Real metres. r: right hand; a, e: where the brush points, turned to their left and raised, in degrees (e > 90 goes over the back);
 # slide: staff pushed through the hand; l: left hand along the staff; w: 1 = left hand on the staff, 0 = free at `free`, pointing `fd`.
 STAFF = dict(r=(-.23, .17, 1.03), a=7, e=11, slide=-.15, l=.50, w=1, free=(.36, -.22, 1.05), fd=(.1, -1, -.1), pr=(-.7, .6, -.6), pl=(.7, .2, -.9), open=.92)
+CARRY = dict(r=(-.25, .05, .95), a=34, e=20, l=.42, slide=-.20)  # held across the body while they run
 UNDER = dict(r=(-.33, .20, .87), a=8, e=223, slide=0, w=0, open=.22)      # dragged behind, brush on the ground
 
 
@@ -245,20 +246,20 @@ def go(rig, name, front, back, duty, lift, lean, drop, hip, chest, staff, N=36, 
 
 # Metres per cycle is (back - front) / duty; GAIT in src/components/arena/fighters.ts must match.
 def glide(rig):
-    go(rig, 'Run', -.58, .50, .22, .030, 9, -.175, 9, 4, lambda w: {**UNDER, 'r': (-.335, .20 + .020 * cos(w - .7), .868 + .006 * sin(2 * w)), 'free': (.335 + .02 * sin(w), -.36 - .07 * cos(w - .6), 1.03 + .025 * sin(w - .4)), 'fd': (.12, -1, .05 + .15 * sin(w - .9))}, N=48)
+    go(rig, 'Run', -.58, .50, .22, .030, 9, -.175, 9, 4, lambda w: dict(r=(-.25, .05 + .020 * cos(w - .7), .93 + .008 * sin(2 * w)), a=34 + 3 * sin(w - .9), e=20 + 2 * sin(w - .6), l=.42, slide=-.20), N=48)  # both hands on it, the nib ahead of them
 
 
-def rush(rig):  # sprint: lower and longer, the free arm swept back
-    go(rig, 'Sprint', -.60, .50, .18, .045, 26, -.205, 11, 6, lambda w: {**UNDER, 'r': (-.345, .13 + .025 * cos(w - .7), .80), 'e': 219, 'free': (.40, .20 + .06 * cos(w - .6), .93 + .02 * sin(w)), 'fd': (.25, 1, -.35), 'pl': (.6, .3, .6)}, N=48, off=46)
+def rush(rig):  # sprint: lower and longer, the staff held tight across the body
+    go(rig, 'Sprint', -.60, .50, .18, .045, 26, -.205, 11, 6, lambda w: dict(r=(-.27, .00 + .025 * cos(w - .7), .84 + .008 * sin(2 * w)), a=30 + 3 * sin(w - .9), e=10 + 2 * sin(w - .6), l=.42, slide=-.22), N=48, off=46)
 
 
 def glide_in(rig):  # closing in, brush first
     go(rig, 'RunIn', -.58, .50, .22, .030, 8, -.175, 7, 3, lambda w: dict(r=(-.22, .12 + .015 * cos(w - .7), 1.0 + .008 * sin(2 * w)), e=9 + 2 * sin(w - .6)), N=48)
 
 
-def walk(rig):  # unhurried and level, the staff upright beside them
+def walk(rig):  # unhurried and level, the staff across the body
     def foot(ph, side, front, back, duty, lift, off, wide, strike): return ar.stride(ph, side, front, back, duty, lift, strike, off, (.14, .55), wide)
-    go(rig, 'Walk', -.46, .40, .58, .030, 2, -.055, 6, 4, lambda w: dict(r=(-.335, -.10 + .035 * cos(w - .5), 1.12), a=0, e=96 + 4 * cos(w - .7), slide=-.02, w=0, free=(.255, -.02 - .11 * cos(w + pi - .5), .88 + .01 * sin(2 * w)), fd=(-.05, -.35 + .2 * cos(w), -1), pl=(.5, 1, .1), open=.35),
+    go(rig, 'Walk', -.46, .40, .58, .030, 2, -.055, 6, 4, lambda w: dict(r=(-.24, -.13 + .015 * cos(w - .5), .98), a=48 + 2 * cos(w - .7), e=46 + 2 * cos(w - .7), l=.34, slide=-.15),
        bob=.003, foot=foot, off=34, strike=10, wide=.065)
 
 
@@ -288,12 +289,12 @@ def idle(rig):  # the brush never stops moving, like someone about to write
         bake(c)
 
 
-def rest(rig):  # weight on one leg, staff planted, free hand on the sash
+def rest(rig):  # weight on one leg, staff planted in front, both hands on it
     c = Clip(rig, 'Rest')
     for f in range(0, 97, 12):
         a = 2 * pi * f / 96; b = sin(a); d = sin(a - .8)
         c.key(f, hips=(-.011 + .003 * b, 0, -.018 + .003 * b), yaw=14, pitch=0, spine=(-1.4 * b, -10, 2), head=(1 + .8 * d, 0), fl=(.11, -.078, .095, 14, 0), fr=(-.096, .05, .095, -32, 0),
-              r=(-.345, -.175, 1.150), a=0, e=91, slide=-.075, w=0, free=(.255, -.110, 1.020 + .004 * b), fd=(-.55, -.50, -.62), pl=(1, .55, -.3), pr=(-1, .4, -.6), open=.45)
+              r=(-.115, -.335, 1.170 + .003 * b), a=0, e=91, slide=-.095, l=-.17, pl=(1, .35, -.5), pr=(-1, .35, -.5))
     bake(c)
 
 
@@ -311,50 +312,50 @@ def spin(rig):
 
 def jump(rig):
     """0-5 winds up; then the game picks the frame from how fast the body rises: 10 leaving the ground, 18 the top, 30 falling. One long leg, one folded: they hang like a brushstroke."""
-    c = Clip(rig, 'Jump'); u = {**UNDER, 'e': 206, 'pl': (.6, .7, -.4)}
-    c.key(0, hips=(0, 0, -.16), yaw=-16, pitch=5, spine=(12, 6, 0), **{**u, 'r': (-.36, .08, .90), 'free': (.36, -.14, .92), 'fd': (.3, -.6, -.7)})
-    c.key(5, hips=(0, .04, -.32), yaw=-18, pitch=14, spine=(26, 6, 0), head=(-8, 0), fl=(.10, -.14, .095, 6, 0), fr=(-.11, .16, .11, -20, 14), **{**u, 'r': (-.38, .18, .78), 'e': 199, 'free': (.38, .10, .80), 'fd': (.3, .5, -.8)})
-    c.key(7, hips=(0, .0, -.12), yaw=-17, pitch=8, spine=(12, 5, 0), head=(-6, 0), fl=(.09, -.04, .13, 6, 36), fr=(-.09, .16, .16, -14, 40), **{**u, 'r': (-.39, .10, .92), 'e': 203, 'free': (.42, -.06, .92), 'fd': (.5, -.2, -.6)})
-    c.key(10, hips=(0, -.03, .04), yaw=-16, pitch=-2, spine=(-6, 6, 0), head=(-6, 0), fl=(.08, .02, .18, 6, 60), fr=(-.08, .20, .20, -10, 64), **{**u, 'r': (-.40, -.02, 1.05), 'e': 210, 'free': (.44, -.26, 1.20), 'fd': (.6, -.6, .3)})
-    c.key(14, hips=(0, -.02, .04), yaw=-18, pitch=0, spine=(-2, 6, 0), fl=(.09, -.24, .46, 6, 30), fr=(-.09, .30, .24, -8, 62), kl=(.1, -1, .5), **{**u, 'r': (-.44, -.02, 1.12), 'e': 204, 'free': (.48, -.22, 1.36), 'fd': (.7, -.5, .3)})
-    c.key(18, hips=(0, 0, .02), yaw=-20, pitch=2, spine=(4, 8, 0), fl=(.09, -.30, .54, 6, 26), fr=(-.09, .38, .28, -10, 64), kl=(.1, -1, .5), **{**u, 'r': (-.46, .02, 1.14), 'e': 196, 'free': (.50, -.16, 1.36), 'fd': (.8, -.4, .1)})
-    c.key(24, hips=(0, 0, .0), yaw=-22, pitch=2, spine=(6, 8, 0), fl=(.10, -.26, .28, 6, 30), fr=(-.10, .24, .24, -16, 50), **{**u, 'r': (-.46, .04, 1.20), 'e': 190, 'free': (.50, -.14, 1.42), 'fd': (.8, -.3, .3)})
-    c.key(30, hips=(0, 0, -.02), yaw=-24, pitch=2, spine=(8, 8, 0), fl=(.10, -.18, .13, 6, 26), fr=(-.12, .16, .17, -24, 30), **{**u, 'r': (-.45, .04, 1.24), 'e': 188, 'free': (.49, -.14, 1.44), 'fd': (.8, -.3, .4)})
+    c = Clip(rig, 'Jump'); u = CARRY
+    c.key(0, hips=(0, 0, -.16), yaw=-16, pitch=5, spine=(12, 6, 0), **{**u, 'r': (-.25, .06, .90), 'a': 34, 'e': 22})
+    c.key(5, hips=(0, .04, -.32), yaw=-18, pitch=14, spine=(26, 6, 0), head=(-8, 0), fl=(.10, -.14, .095, 6, 0), fr=(-.11, .16, .11, -20, 14), **{**u, 'r': (-.26, .08, .78), 'a': 34, 'e': 26})
+    c.key(7, hips=(0, .0, -.12), yaw=-17, pitch=8, spine=(12, 5, 0), head=(-6, 0), fl=(.09, -.04, .13, 6, 36), fr=(-.09, .16, .16, -14, 40), **{**u, 'r': (-.26, .02, .92), 'a': 34, 'e': 20})
+    c.key(10, hips=(0, -.03, .04), yaw=-16, pitch=-2, spine=(-6, 6, 0), head=(-6, 0), fl=(.08, .02, .18, 6, 60), fr=(-.08, .20, .20, -10, 64), **{**u, 'r': (-.26, -.04, 1.04), 'a': 36, 'e': 10})
+    c.key(14, hips=(0, -.02, .04), yaw=-18, pitch=0, spine=(-2, 6, 0), fl=(.09, -.24, .46, 6, 30), fr=(-.09, .30, .24, -8, 62), kl=(.1, -1, .5), **{**u, 'r': (-.27, -.06, 1.12), 'a': 38, 'e': 6})
+    c.key(18, hips=(0, 0, .02), yaw=-20, pitch=2, spine=(4, 8, 0), fl=(.09, -.30, .54, 6, 26), fr=(-.09, .38, .28, -10, 64), kl=(.1, -1, .5), **{**u, 'r': (-.27, -.05, 1.13), 'a': 38, 'e': 8})
+    c.key(24, hips=(0, 0, .0), yaw=-22, pitch=2, spine=(6, 8, 0), fl=(.10, -.26, .28, 6, 30), fr=(-.10, .24, .24, -16, 50), **{**u, 'r': (-.27, -.04, 1.12), 'a': 37, 'e': 14})
+    c.key(30, hips=(0, 0, -.02), yaw=-24, pitch=2, spine=(8, 8, 0), fl=(.10, -.18, .13, 6, 26), fr=(-.12, .16, .17, -24, 30), **{**u, 'r': (-.26, -.02, 1.10), 'a': 36, 'e': 18})
     bake(c, 1)
 
 
-def touch(rig):  # sinks without a sound, staff swept out behind
-    c = Clip(rig, 'Touch'); feet = dict(fl=(.11, -.20, .095, 8, 0), fr=(-.13, .20, .105, -38, 8)); u = {**UNDER, 'pl': (.6, .7, -.4)}
-    c.key(0, **feet, hips=(0, 0, -.10), yaw=-24, pitch=3, spine=(10, 8, 0), **{**u, 'r': (-.45, .04, 1.14), 'e': 190, 'free': (.49, -.16, 1.32), 'fd': (.8, -.3, .3)})
-    c.key(4, **feet, hips=(0, .02, -.30), yaw=-26, pitch=9, spine=(22, 8, 0), head=(-6, 0), **{**u, 'r': (-.42, .12, .86), 'e': 198, 'free': (.44, -.26, .92), 'fd': (.6, -.6, -.2)})
-    c.key(8, **feet, hips=(0, .02, -.22), yaw=-30, pitch=6, spine=(16, 10, 0), **{**u, 'r': (-.38, .12, .90), 'e': 204, 'free': (.38, -.26, .98), 'fd': (.3, -.8, -.2)})
-    c.key(12, **feet, hips=(0, .01, -.12), yaw=-32, spine=(8, 10, 0), **{**u, 'r': (-.35, .14, .94), 'e': 212, 'free': (.33, -.24, 1.02)})
+def touch(rig):  # sinks without a sound, the staff giving with the knees
+    c = Clip(rig, 'Touch'); feet = dict(fl=(.11, -.20, .095, 8, 0), fr=(-.13, .20, .105, -38, 8)); u = CARRY
+    c.key(0, **feet, hips=(0, 0, -.10), yaw=-24, pitch=3, spine=(10, 8, 0), **{**u, 'r': (-.26, -.02, 1.04), 'a': 36, 'e': 18})
+    c.key(4, **feet, hips=(0, .02, -.30), yaw=-26, pitch=9, spine=(22, 8, 0), head=(-6, 0), **{**u, 'r': (-.26, .04, .84), 'a': 35, 'e': 24})
+    c.key(8, **feet, hips=(0, .02, -.22), yaw=-30, pitch=6, spine=(16, 10, 0), **{**u, 'r': (-.25, .05, .87), 'a': 35, 'e': 22})
+    c.key(12, **feet, hips=(0, .01, -.12), yaw=-32, spine=(8, 10, 0), **{**u, 'r': (-.25, .05, .92), 'a': 34, 'e': 20})
     bake(c)
 
 
 def dive(rig):
     """40 ticks: 22 in the air, long and flat while the game turns them once round, then 18 of low sliding on one knee."""
-    c = Clip(rig, 'Dive'); fly = dict(yaw=-10, loose_head=True, w=0, open=.15, pl=(.5, .6, -.5), pr=(-.5, .6, -.5))
-    c.key(0, hips=(0, -.03, -.22), yaw=-18, pitch=14, spine=(20, 6, 0), fr=(-.12, .26, .13, -20, 30), **{**UNDER, 'r': (-.36, .10, .88), 'e': 205})
-    c.key(6, **fly, hips=(0, -.02, .0), pitch=34, spine=(8, 0, 0), head=(-30, 0), fl=(.09, .22, .30, 4, 60), fr=(-.09, .46, .34, -4, 64), r=(-.40, -.16, 1.10), a=0, e=180, slide=-.25, free=(.44, -.34, 1.18), fd=(.7, -.7, .2))
-    c.key(12, **fly, hips=(0, -.02, .02), pitch=48, spine=(4, 0, 0), head=(-38, 0), fl=(.10, .44, .50, 4, 62), fr=(-.10, .72, .62, -4, 64), r=(-.40, -.22, 1.06), a=0, e=176, slide=-.30, free=(.48, -.34, 1.12), fd=(.8, -.6, .1))
-    c.key(18, **fly, hips=(0, -.02, -.10), pitch=26, spine=(12, 0, 0), head=(-24, 0), fl=(.11, -.10, .34, 6, 26), fr=(-.11, .50, .34, -8, 60), r=(-.42, -.02, 1.02), a=0, e=186, slide=-.15, free=(.46, -.26, 1.06), fd=(.7, -.6, 0))
-    low = dict(yaw=-26, fl=(.11, -.46, .095, 6, 0), fr=(-.15, .42, .150, -30, 50), kr=(-.5, -.6, -.6), pl=(.6, .5, -.4))
-    c.key(23, hips=(0, .02, -.36), pitch=10, spine=(18, 10, 0), head=(-4, 0), **low, **{**{k: v for k, v in UNDER.items()}, 'r': (-.38, .16, .74), 'e': 208, 'free': (.42, -.34, .80), 'fd': (.4, -.9, -.1)})
-    c.key(31, hips=(0, .02, -.34), pitch=8, spine=(16, 10, 0), head=(-4, 0), **low, **{**UNDER, 'r': (-.37, .20, .76), 'e': 211, 'free': (.38, -.38, .86), 'fd': (.3, -1, 0)})
-    c.key(40, hips=(0, .01, -.16), yaw=-34, spine=(9, 11, 0), **{**UNDER, 'r': (-.34, .16, .90), 'e': 214, 'free': (.34, -.28, 1.00)})
+    c = Clip(rig, 'Dive'); fly = dict(yaw=-10, loose_head=True, l=.42, slide=-.20)
+    c.key(0, hips=(0, -.03, -.22), yaw=-18, pitch=14, spine=(20, 6, 0), fr=(-.12, .26, .13, -20, 30), **{**CARRY, 'r': (-.26, .04, .86), 'e': 18})
+    c.key(6, **fly, hips=(0, -.02, .0), pitch=34, spine=(8, 0, 0), head=(-30, 0), fl=(.09, .22, .30, 4, 60), fr=(-.09, .46, .34, -4, 64), r=(-.26, -.30, 1.16), a=32, e=8)
+    c.key(12, **fly, hips=(0, -.02, .02), pitch=48, spine=(4, 0, 0), head=(-38, 0), fl=(.10, .44, .50, 4, 62), fr=(-.10, .72, .62, -4, 64), r=(-.26, -.36, 1.08), a=32, e=4)
+    c.key(18, **fly, hips=(0, -.02, -.10), pitch=26, spine=(12, 0, 0), head=(-24, 0), fl=(.11, -.10, .34, 6, 26), fr=(-.11, .50, .34, -8, 60), r=(-.26, -.16, .98), a=33, e=8)
+    low = dict(yaw=-26, fl=(.11, -.46, .095, 6, 0), fr=(-.15, .42, .150, -30, 50), kr=(-.5, -.6, -.6))
+    c.key(23, hips=(0, .02, -.36), pitch=10, spine=(18, 10, 0), head=(-4, 0), **low, **{**CARRY, 'r': (-.27, -.05, .76), 'e': 16})
+    c.key(31, hips=(0, .02, -.34), pitch=8, spine=(16, 10, 0), head=(-4, 0), **low, **{**CARRY, 'r': (-.27, -.04, .77), 'e': 17})
+    c.key(40, hips=(0, .01, -.16), yaw=-34, spine=(9, 11, 0), **{**CARRY, 'r': (-.25, .03, .90), 'e': 20})
     bake(c, 1)
 
 
 def vault(rig):
-    """26: the staff is planted (the game holds its foot on the spot), the body swings up past it and settles on the terrace."""
+    """26: the staff is planted (the game holds its foot on the spot), the left hand lets go of it, and the body swings up past it and settles on the terrace."""
     c = Clip(rig, 'Vault'); a = dict(a=0, e=78, w=0, open=.18, pl=(.6, .5, -.6), pr=(-.8, .4, -.4))
-    c.key(0, hips=(0, .0, -.22), yaw=-18, pitch=8, spine=(16, 6, 0), r=(-.26, -.34, 1.18), slide=-.10, free=(.36, -.20, 1.02), **a)
-    c.key(5, hips=(-.02, .0, -.10), yaw=-22, pitch=2, spine=(8, 4, 0), fl=(.09, -.10, .20, 6, 40), fr=(-.09, .12, .13, -14, 40), r=(-.24, -.32, 1.42), slide=-.35, free=(.42, -.16, 1.24), fd=(.7, -.5, .4), **a)
+    c.key(0, hips=(0, .0, -.22), yaw=-18, pitch=8, spine=(16, 6, 0), r=(-.26, -.24, 1.10), slide=-.15, free=(.10, -.34, 1.06), fd=(.2, -.8, .3), **{**a, 'a': 20, 'e': 52, 'pl': (.6, .3, -.7)})
+    c.key(5, hips=(-.02, .0, -.10), yaw=-22, pitch=2, spine=(8, 4, 0), fl=(.09, -.10, .20, 6, 40), fr=(-.09, .12, .13, -14, 40), r=(-.24, -.32, 1.42), slide=-.35, free=(.34, -.26, 1.20), fd=(.6, -.6, .4), **a)
     c.key(11, hips=(-.03, .06, .02), yaw=-26, pitch=-22, spine=(16, 0, 4), fl=(.12, -.62, .74, 0, -10), fr=(-.05, -.40, .56, -10, 10), kl=(.1, -.3, 1), kr=(-.1, -.3, 1), r=(-.30, -.06, 1.24), slide=-.45, free=(.48, .02, 1.42), fd=(.8, -.2, .5), **a)
-    c.key(17, hips=(-.02, .04, -.02), yaw=-22, pitch=-14, spine=(14, 2, 2), fl=(.12, -.50, .34, 4, -8), fr=(-.07, -.16, .30, -16, 20), r=(-.38, .16, 1.06), slide=-.40, free=(.50, -.08, 1.40), fd=(.8, -.3, .4), **a)
-    c.key(22, hips=(0, .02, -.26), yaw=-26, pitch=6, spine=(18, 8, 0), fl=(.11, -.26, .095, 6, 0), fr=(-.13, .16, .11, -38, 10), **{**a, 'e': 50}, r=(-.34, .02, 1.04), slide=-.25, free=(.42, -.28, 1.08), fd=(.4, -.8, 0))
-    c.key(26, hips=(0, .01, -.12), yaw=-38, w=0, e=20)
+    c.key(17, hips=(-.02, .04, -.02), yaw=-22, pitch=-14, spine=(14, 2, 2), fl=(.12, -.50, .34, 4, -8), fr=(-.07, -.16, .30, -16, 20), r=(-.38, .16, 1.06), slide=-.40, free=(.44, -.12, 1.30), fd=(.8, -.4, .4), **a)
+    c.key(22, hips=(0, .02, -.26), yaw=-26, pitch=6, spine=(18, 8, 0), fl=(.11, -.26, .095, 6, 0), fr=(-.13, .16, .11, -38, 10), **{**a, 'e': 50}, r=(-.34, .02, 1.04), slide=-.25, free=(.26, -.32, 1.08), fd=(.3, -.8, .1))
+    c.key(26, hips=(0, .01, -.12), yaw=-38, w=0, e=34, r=(-.27, .03, .96), a=24, slide=-.20, free=(.08, -.34, 1.04), fd=(.1, -.9, .2))
     bake(c, 1)
 
 
@@ -494,14 +495,14 @@ def script(rig):
     c.key(26, hips=(-.03, .11, -.36), yaw=-66, pitch=14, spine=(20, -16, 0), head=(-10, 0), **low, **{**drag, 'r': (-.42, .34, .74), 'e': 211})
     c.key(48, hips=(-.03, .13, -.38), yaw=-72, pitch=15, spine=(22, -20, 0), head=(-12, 0), **low, **{**drag, 'r': (-.42, .37, .73), 'e': 211, 'free': (.30, -.44, 1.08)})
     c.key(84, hips=(-.03, .14, -.39), yaw=-76, pitch=15, spine=(22, -24, 0), head=(-12, 0), **low, **{**drag, 'r': (-.42, .39, .73), 'e': 211, 'free': (.28, -.40, 1.10)})
-    def t(f, yaw, z, e, o, lift=0, lean=10):                              # the brush leads, the hips follow, the feet step round under them
+    def t(f, yaw, z, e, o, lift=0, lean=12):                              # the hips lead, the brush trails out behind the arm, the feet step round under them
         fl, fr = turned(yaw - 14, .15, -.22, .10 + lift), turned(yaw - 34, -.15, .22, .11 + (.05 if not lift else 0))
-        c.key(f, yaw=yaw, loose_head=True, spine=(lean, 20, 0), hips=o, fl=(*fl, yaw + 6, 10), fr=(*fr, yaw - 40, 18), kl=turned(yaw, .3, -1, 0), kr=turned(yaw, -.6, -1, 0),
-              r=turned(yaw + 16, -.16, -.30, z), a=yaw + 34, e=e, l=.34, slide=-.10, pl=turned(yaw, .7, .2, -.9), pr=turned(yaw, -.7, .6, -.6))
-    c.key(92, hips=(-.02, .06, -.32), yaw=-70, pitch=10, spine=(18, -14, 0), loose_head=True, fl=(.15, -.36, .10, 10, 0), fr=(-.17, .32, .12, -46, 14), r=(-.34, .10, .82), a=-88, e=-36, l=.32, slide=-.14)
-    for i, (f, yaw) in enumerate(((98, 10), (104, 100), (110, 200), (115, 300), (120, 400), (125, 500), (130, 600), (136, 690))): t(f, yaw, .84 + .02 * (i % 2), -35 + 1.5 * i, (0, 0, -.27 + .012 * i), .05 * (i % 2))
-    up = dict(kl=(.15, -1, .2), pr=(-1, .1, -.2), pl=(.8, -.4, -.4))
-    c.key(148, hips=(-.03, .08, -.16), yaw=690, pitch=2, spine=(2, 0, 0), loose_head=True, head=(0, 20), fl=(.12, -.30, .11, 8, 0), fr=(-.13, .26, .12, -48, 14), r=(-.26, -.10, 1.34), a=722, e=60, l=.30, slide=0, **up)
+        c.key(f, yaw=yaw, loose_head=True, spine=(lean, 12, 0), hips=o, fl=(*fl, yaw + 6, 10), fr=(*fr, yaw - 40, 18), kl=turned(yaw, .3, -1, 0), kr=turned(yaw, -.6, -1, 0),
+              **{**UNDER, 'r': turned(yaw, -.50, .06, z), 'a': yaw + 80, 'e': e, 'slide': .08, 'free': turned(yaw, .50, -.12, 1.16 + lift), 'fd': turned(yaw, .9, -.3, .2), 'pl': turned(yaw, .6, .5, -.4), 'pr': turned(yaw, -.7, .6, -.6), 'open': .15})
+    for i, (f, yaw) in enumerate(((92, -52), (98, 20), (104, 110), (110, 210), (115, 305), (120, 400), (125, 495), (130, 580), (136, 640))): t(f, yaw, .80 + .02 * (i % 2), 216 - .8 * i, (0, 0, -.30 + .010 * i), .05 * (i % 2))
+    t(141, 660, .92, 206, (0, 0, -.18), .02)
+    up = dict(kl=(.15, -1, .2), pr=(-1, .1, -.2), pl=(.8, -.4, -.4))      # the camera cuts here, while the hands change their hold
+    c.key(142, hips=(-.03, .08, -.17), yaw=664, pitch=2, spine=(4, 0, 0), loose_head=True, head=(0, 40), fl=(.12, -.30, .11, 8, 0), fr=(-.13, .26, .12, -48, 14), r=(-.25, -.12, 1.26), a=722, e=40, l=.30, slide=0, **up)
     c.key(162, hips=(-.04, .13, -.05), yaw=664, pitch=-5, spine=(-12, -6, 0), loose_head=True, head=(4, 40), fl=(.10, -.22, .20, 6, 10), fr=(-.12, .20, .11, -52, 10), r=(-.24, .02, 1.56), a=720, e=118, l=.26, slide=.05, **up)
     top = dict(pitch=-6, loose_head=True, fr=(-.12, .20, .11, -52, 10), l=.26, slide=.06)
     c.key(176, hips=(-.045, .14, -.03), yaw=660, spine=(-15, -8, 0), head=(4, 44), fl=(.10, -.24, .30, 6, 22), r=(-.24, .05, 1.58), a=720, e=134, **top, **up)
@@ -523,7 +524,14 @@ def stroke(rig):
     c.key(84); return c
 
 
-STRIKES = dict(Light1=light1, Light2=light2, Light3=light3, Heavy=heavy, Launch=launch, Air1=air1, Air2=air2, Air3=air3, Air4=air4, Chase=chase, ChaseHit=chase_hit, Parry=parry, ParryWin=parry_win, Cast=cast, Script=script, Stroke=stroke)
+def sign(rig):
+    """The hand sign that opens a domain: the pole stands beside them, the free hand comes up before the face, and everything stops."""
+    c = Clip(rig, 'Sign'); c.key(0); b = dict(w=0, fl=(.12, -.10, .095, 10, 0), fr=(-.13, .10, .095, -24, 0), r=(-.36, -.14, 1.16), a=0, e=90, slide=-.06, pr=(-1, .4, -.6), pl=(1, .1, -.5), fd=(-.22, -.16, 1), open=.04)
+    c.key(12, **b, hips=(0, .0, -.03), yaw=-6, spine=(-3, 2, 0), head=(4, 0), free=(.10, -.30, 1.24)); c.key(20, **b, hips=(0, .0, -.05), yaw=-4, spine=(3, 0, 0), head=(9, 0), free=(.035, -.31, 1.33))
+    c.key(200, **b, hips=(0, .0, -.045), yaw=-4, spine=(2, 0, 0), head=(7, 0), free=(.035, -.31, 1.335)); return c
+
+
+STRIKES = dict(Light1=light1, Light2=light2, Light3=light3, Heavy=heavy, Launch=launch, Air1=air1, Air2=air2, Air3=air3, Air4=air4, Chase=chase, ChaseHit=chase_hit, Parry=parry, ParryWin=parry_win, Cast=cast, Script=script, Stroke=stroke, Sign=sign)
 OWN = dict(Run=glide, Dodge=spin, Sprint=rush, RunIn=glide_in, Walk=walk, StepF=step_f, StepS=step_s, Idle=idle, Rest=rest, Jump=jump, Touch=touch, Dive=dive, Vault=vault)
 BLOWS = ['HitJab', 'HitCross', 'HitUpper', 'HitGut', 'HitBack', 'Launched', 'AirHitA', 'AirHitB', 'Flung', 'Spiked', 'Slam', 'WallSlam', 'Land', 'Recoil', 'Down']
 AIRBORNE = ('Launched', 'AirHitA', 'AirHitB', 'Flung', 'Spiked')

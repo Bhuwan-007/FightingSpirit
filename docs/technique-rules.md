@@ -1,4 +1,4 @@
-# Technique rules, version 0.3
+# Technique rules, version 0.6
 
 **Section 9 is what the game does today**, including the technique creator at `/arena`. Sections 2 to 8 are the full plan; where the two differ, section 9 is right. All numbers are starting guesses to be changed by playtesting.
 
@@ -34,6 +34,96 @@
 | Dodge | A roll the way you are going, or a hop when that is backwards. 0.35s, untouchable for the first 0.2s, 1s cooldown |
 | Dive | A dodge from a sprint, from the air, over an urn or off the terrace. Goes further than a roll but takes 0.67s. Same safe time and cooldown, and it counts as a dodge |
 | Loadout | One technique per player |
+
+### Cursed energy control
+
+Everyone has a control meter from 0 to 100. It starts at 0 and is kept from round to round, but not between matches. In training it starts at 60. How high it can climb depends on the player's level, below.
+
+| Grade | From | What it does |
+| --- | --- | --- |
+| Raw | 0 | The technique is locked |
+| Awake | 25 | The technique works |
+| Refined | 60 | Power ×1.15, lasts ×1.2, costs 10% less |
+| Mastered | 100 | Power ×1.3, lasts ×1.4, costs 20% less, and a technique that has a domain can open it |
+
+Which of these matters depends on the technique: damage, stuns, healing and shields use power, lasting effects use time, a ghost repeats 50, 60 or 70% of the damage, and a closing edge closes to 5, 4.5 or 4 m.
+
+| What teaches control | Gain |
+| --- | --- |
+| Light or air hit | 2.5 |
+| Finisher, heavy or launcher that hits | 5 |
+| Being hit | 1.5 |
+| Dodging through an attack | 5 |
+| Parry | 10 |
+| Black Impact | 20 |
+| Focusing (hold V, stand still) | About 11 a second, only up to 60. Energy refills three times as fast |
+
+**Black Impact:** press heavy, then press it exactly once more in the last 5 ticks (0.08s) before it lands. 1.5 times the damage and 20 energy. Pressing more often spoils it.
+
+**Domain:** needs full control and 80 energy, once per round.
+- The hand sign takes 0.53s, and any hit stops it. The energy is lost.
+- While it is open, the caster's rule lands on the other one wherever they stand. It cannot be dodged or parried.
+- It ends when its time is up, or after 6 hits on its owner.
+- Holding V inside someone else's domain is a shell: it stops the rule for 8 energy each time.
+- Afterwards the technique rests for 10s and its owner falls back to Refined.
+
+**Domain clash:** a domain is answered with a domain, during the other one's hand sign or while theirs is open.
+- Both are thrown to either side of a border, and for 8s neither rule holds. They keep fighting.
+- The chance starts at 50%. Each level of domain difference moves it 4%, having more energy left up to 10%, and clean hits up to 15% (2% for a light one, 4% for anything heavier).
+- It never goes past 85% or below 15%.
+- One domain then swallows the other and goes on. The loser burns out, as at the end of any domain.
+- When it is close, both can break: about 20% of the time at even odds, never at 85%. Then both burn out.
+- Bots and special grades answer too. A special grade's domain counts as level 3.
+- The result comes from the state of the fight, so the same fight always ends the same way.
+
+### Levels
+
+Matches earn points, and points raise a level that is kept for good (in the browser, until there are accounts). Losing never takes points away. The rules are in `src/game/progress.ts`.
+
+| Level | Points | Control stops at | What opens |
+| --- | --- | --- | --- |
+| Raw | 0 | 24 | Fists, focus and Black Impact. Blows hit up to 10% harder as control rises |
+| Awake | 100 | 59 | The technique |
+| Refined | 250 | 99 | A stronger, cheaper technique |
+| Mastered | 600 | 100 | Full strength, and the domain |
+| Domain 2 to 10 | 900, then 300 each | 100 | The domain lasts longer and hits harder, up to 25% more of each at level 10 |
+
+- **Against a bot:** 8 for finishing, 6 more for winning, and up to 10 for skill: 1 for each parry or dodge through an attack, 2 for each Black Impact. Halved once the technique is open. The bot is always at the player's own level.
+- **Against a curse:** 5, 8, 13, 20 or 32 for grade 4, 3, 2, 1 or special, and a quarter of that for losing. Skill counts up to three quarters of the curse's own points. A curse above the player's level gives half as much again, one far below gives half.
+- **Practice:** everything is unlocked and nothing is earned.
+
+### Curses
+
+One round of 150 seconds. If the time runs out, the curse gets away. All ten are original and are defined in `src/game/curses.ts`; new ones are a row there and a body in `src/components/arena/bestiary.ts`.
+
+| Grade | Fair fight from | Curses |
+| --- | --- | --- |
+| 4 | Raw | Fret, Mutter |
+| 3 | Awake | Latchkey, Skitter |
+| 2 | Refined | Overtime, Drizzle |
+| 1 | Mastered | Last Train, Grievance |
+| Special | Domain 3 | Stillwater (domain: Bed of the River), Glutton (domain: The Empty Table) |
+
+From grade 2 up, light hits do not interrupt them; enough hits in a row, a parry or a technique does.
+
+**The trial technique** (Dismantle and its domain, after Sukuna in Jujutsu Kaisen) is only there to test the feel. It is defined in one place, `EXAMPLES` in `src/game/custom.ts`. Its names, its winning line and its idea must be replaced before the game is published. The technique creator still refuses names from other stories.
+
+### The cursed city
+
+An open city of 370 by 370 metres with about 270 curses in it at once, played until you leave or fall. A sprint straight across takes about 43 seconds. The one-on-one training in the Ward stays as it was. The rules are in `src/game/roam.ts`. The layout is in four files that `src/game/city.ts` puts together: `district.ts` (the middle), `landmarks.ts`, `blocks.ts` (ordinary blocks, by rule) and `houses.ts` (what is inside an ordinary building).
+
+- **Places:** 148 buildings to walk into, with streets and back alleys between them and no loading. The landmarks are a shrine on a wooded hill, a central station with trains, a general hospital, a theatre, a department store, a covered shopping street, a park with a pond, a car park, dock warehouses, an unfinished tower, a street under an expressway, and a river.
+- **The river:** nobody can cross it except on its five bridges. Two more have fallen. Shots and looks go over it.
+- **The map:** the corner shows the streets, doors and water around you, north up. It never shows curses.
+- **Who lives where:** 88 grade 4, 72 grade 3, 52 grade 2, 34 grade 1 and 26 special. Weak ones are anywhere and grade 4 comes in packs. Grade 1 and special keep to haunted places, and special grades have about 35 of those to choose from, never two in one place.
+- **Coming back:** a beaten curse is replaced 6 to 24 seconds later by a random one of its grade, in a random place out of sight, half of the time within about 85 metres of you. Curses nobody has met move on after 80 to 190 seconds.
+- **Far away:** a curse more than about 50 metres from you sleeps, and one wakes when you come within 42 metres. It keeps its wounds.
+- **Hunting:** a curse notices you from 7 metres (grade 4) up to 15 (special). Walking with X halves that. It chases through doors and round corners a little slower than a sprint, and tires. It gives up once you are far enough away, 12 metres for grade 4 up to 28 for special, or after 6 seconds without seeing you beyond 11 metres.
+- **Several at once:** only one strikes at a time.
+- **Domains:** a special grade's domain takes you both out of the street, and puts you back where you stood when it ends.
+- **Recovery:** health returns from 3 seconds after the danger is over, and each curse beaten gives 8. The domain and technique uses come back after 6 calm seconds.
+- **Cars:** punches, thrown bodies and shots dent them, and hard hits break their glass. A hit of 8 damage or more sets off the alarm for 9 seconds. It wakes idle curses within 22 metres whose walk to you is under 90% of the distance they would chase you. Wrecks have no alarm, and cars cannot be driven or destroyed.
+- **Signs:** lamps fail and black roots spread on the walls near something strong.
 
 ## 2. How a technique is written
 
@@ -174,7 +264,7 @@ Piece prices can later move by up to 10% a week using real match results. A tech
 
 ## 9. What the creator can build today
 
-A technique is **one sentence**: one trigger, 1 to 3 effects that happen together, and optional vows. Its price must be **40 or less** after vows. The energy cost is the price *before* vows, and it has a 6s cooldown. The budget dropped from 60 because at 60 nobody needed a vow.
+A technique is a chain of **1 to 3 steps**. The first step has the trigger. Each step has 1 to 3 effects that happen together and its own way of reaching them. Vows count for the whole chain. Its price must be **40 or less** after vows. The energy cost is the price *before* vows, and it has a 6s cooldown. The budget dropped from 60 because at 60 nobody needed a vow.
 
 | Piece | Available now |
 | --- | --- |
@@ -187,34 +277,52 @@ A technique is **one sentence**: one trigger, 1 to 3 effects that happen togethe
 | Heal, Shield | 5 to 15. 2.5 per point. Together at most 20 health a round. A shield fades after 5s |
 | Ghost, Shrink the arena | 25 each |
 | Scramble the screen | 10 |
-| How it reaches them | Around me ×0.9, Straight line ×1, Under them ×1.1, Everywhere ×1.4. Each lands after a delay, so it can be avoided |
+| How it reaches them | Around me ×0.9, Straight line ×1, Under them ×1.1, Everywhere ×1.4, Along a drawn path (see below). Each lands after a delay, so it can be avoided |
 | Vows | Rooted 15%, Heavy 10%, Blood price 15%, Telegraph 10%, Weak hands 20% (a quarter less damage), One chance 20%. At most 35% |
 
 Effects that last are also multiplied by time, as in section 3.
 
-**Looks** are free and never change the rules. Up to 8 layers in any order. Each layer is a built-in shape, a typed word or the player's own drawing, with its own colours, place, movement, timing, count and size. A technique can also replace the sky and ground while it is active.
+**Steps.** Every later step says when it happens and how long it waits first, 0.2 to 2s. A step that may never happen is cheaper.
+
+| When | Price | Waits for |
+| --- | --- | --- |
+| Every time | ×1 | nothing |
+| If it hits, If it misses | ×0.8 | the step before |
+| If they dodge | ×0.8 | 3s |
+| If they come close | ×0.85 | 4s, within 3 m |
+| On another press | ×1.1 | 3s |
+
+Hitting the owner between two steps breaks the chain. The price of all steps together must fit the same 40 points.
+
+**Drawn paths.** The player draws a line on the ground, seen from above, and the attack flies along it. It starts from the owner or around the opponent, is 2 to 26 m long and hits 0.9 m to each side. Walls and pillars stop it. The ground it will cross is shown to both players. Speeds: slow 10 m/s ×0.85, steady 16 m/s ×1, fast 24 m/s ×1.3.
+
+**Looks** are free and never change the rules. Up to 8 layers in any order. Each layer can belong to one step or to all of them. Each layer is a built-in shape, a typed word or the player's own drawing, with its own colours, place, movement, timing, count and size. A technique can also replace the sky and ground while it is active.
 
 **Lines** are up to 80 letters: one the first time it is used each round, one after winning a round. The camera cuts to the speaker's face. Either player can skip it.
 
 **Bot test:** 240 fights, run in the player's browser. Over 65% is marked too strong. Nothing blocks it from being played yet, because there is no ranked play.
 
-**Not built yet:** more than one sentence, Call, Write, Offer, Trespass and Link triggers, terrain, marked ground, doors, helpers, copying a move, win seals, the Shared fate and Backfire vows, and the copy check.
+**Not built yet:** chains of more than three steps, Call, Write, Offer, Trespass and Link triggers, terrain, marked ground, doors, helpers, copying a move, win seals, the Shared fate and Backfire vows, and the copy check.
 
 ### Results
-900 bot fights each, against the other techniques.
+900 bot fights each, against the other techniques, with cursed energy control.
 
 | Technique | Price | Wins |
 | --- | --- | --- |
 | Closing World | 22 | 33% |
-| Yesterday's Body | 25 | 53% |
-| Guilty Step | 21 | 53% |
-| Broken HUD | 10 | 64% |
-| Last Candle | 37 | 47% |
-| Drowned Bell | 37 | 28% |
-| Red Interest | 39 | 47% |
-| Marionette Hour | 38 | 53% |
-| Quiet Kingdom | 29 | 53% |
-| No Room Left | 34 | 28% |
+| Yesterday's Body | 25 | 50% |
+| Guilty Step | 21 | 50% |
+| Broken HUD | 10 | 61% |
+| Last Candle | 37 | 45% |
+| Drowned Bell | 37 | 24% |
+| Red Interest | 39 | 46% |
+| Marionette Hour | 38 | 55% |
+| Quiet Kingdom | 29 | 51% |
+| Dismantle (trial) | | 37% |
+| No Room Left | 34 | 24% |
+| Red Thread (2 steps, drawn) | | 50% |
+| Moth Lantern (2 steps, drawn) | | 56% |
+| Second Page (2 steps, drawn) | | 53% |
 
 Drowned Bell, No Room Left and Closing World are on the weak side. Plain ranged damage is on the strong side: a simple straight-line or whole-arena hit wins about 70% whatever its size, so those need another price change before ranked play.
 

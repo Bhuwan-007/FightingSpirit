@@ -8,14 +8,16 @@ import {
   type Dial, type Drawing, type Layer, type Look, type Shape,
 } from "@/game/look";
 import {
-  BUDGET, buildPrice, COUNTERS, countersFor, EFFECTS, energyCost, isAimed, lasts, longest, MAX_PARTS, REACHES, SEALABLE, TRIGGERS, validate, vowProblem, VOWS,
-  type EffectKind, type Technique,
+  AFTER, BUDGET, buildPrice, COUNTERS, countersFor, EFFECTS, energyCost, isAimed, lasts, LINKS, longest, MAX_PARTS, MAX_STEPS, pathOf, REACHES, SEALABLE, stages, stepLasts, TRIGGERS, validate, vowProblem, VOWS,
+  type EffectKind, type Step, type Technique,
 } from "@/game/techniques";
+import { STRAIGHT } from "@/game/path";
 import { TOO_STRONG, TRIAL_FIGHTS, WEAK } from "@/game/trial";
 import { GameController } from "./controller";
 import type { FighterId } from "./fighters";
 import { CloseUp, PRIMARY, SECONDARY } from "./Hud";
 import { library } from "./library";
+import PathPad from "./PathPad";
 import Scene from "./Scene";
 import { painted } from "./shapes";
 
@@ -119,7 +121,11 @@ const H = ({ children, hint }: { children: React.ReactNode; hint?: string }) => 
   <h3 className="mb-2 mt-6 font-semibold first:mt-0">{children}{hint && <span className="ml-2 text-sm font-normal text-slate-300">{hint}</span>}</h3>
 );
 
-function Rules({ t, set }: { t: Made; set: (over: Partial<Technique>) => void }) {
+/** The parts of a technique that belong to one step. */
+type Body = Pick<Technique, "effects" | "reach" | "path" | "duration">;
+
+/** What one step does, and how it gets there. */
+function StepRules({ t, set, taken }: { t: Technique; set: (over: Partial<Body>) => void; taken: Set<EffectKind> }) {
   const toggle = (kind: EffectKind) => {
     const has = t.effects.some((p) => p.kind === kind);
     const lim = EFFECTS[kind].power;
@@ -128,15 +134,11 @@ function Rules({ t, set }: { t: Made; set: (over: Partial<Technique>) => void })
   };
   return (
     <>
-      <H>When does it happen?</H>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {keys(TRIGGERS).map((k) => <Tile key={k} on={t.trigger === k} title={TRIGGERS[k].name} text={`When ${TRIGGERS[k].when}`} onClick={() => set({ trigger: k })} />)}
-      </div>
       <H hint={`${t.effects.length} of ${MAX_PARTS}`}>What does it do?</H>
       <div className="grid gap-2 sm:grid-cols-2">
         {keys(EFFECTS).map((k) => {
           const on = t.effects.some((p) => p.kind === k);
-          return <Tile key={k} on={on} disabled={!on && t.effects.length >= MAX_PARTS} title={EFFECTS[k].name} text={EFFECTS[k].about} onClick={() => toggle(k)} />;
+          return <Tile key={k} on={on} disabled={!on && (t.effects.length >= MAX_PARTS || taken.has(k))} title={EFFECTS[k].name} text={EFFECTS[k].about} note={!on && taken.has(k) ? "Already in another step" : null} onClick={() => toggle(k)} />;
         })}
       </div>
       <div className="mt-3 space-y-3">
@@ -147,32 +149,92 @@ function Rules({ t, set }: { t: Made; set: (over: Partial<Technique>) => void })
           if (p.kind === "seal") return <Pick key={p.kind} label="Which move is sealed" from={SEALABLE} value={p.move ?? "heavy"} onChange={(move) => change({ move })} />;
           return null;
         })}
-        {lasts(t) && <Slider label="It lasts" value={t.duration} min={1} max={longest(t)} step={1} unit="s" onChange={(duration) => set({ duration })} />}
+        {t.effects.length > 0 && stepLasts(t) && <Slider label="It lasts" value={t.duration} min={1} max={longest(t)} step={1} unit="s" onChange={(duration) => set({ duration })} />}
       </div>
       {isAimed(t) && (
         <>
           <H>How does it reach them?</H>
           <div className="grid gap-2 sm:grid-cols-2">
-            {keys(REACHES).map((k) => <Tile key={k} on={t.reach === k} title={REACHES[k].name} text={REACHES[k].about} onClick={() => set({ reach: k })} />)}
+            {keys(REACHES).map((k) => <Tile key={k} on={t.reach === k} title={k === "drawn" ? "Along my own path" : REACHES[k].name} text={REACHES[k].about} onClick={() => set({ reach: k, ...(k === "drawn" && !t.path ? { path: STRAIGHT } : {}) })} />)}
           </div>
+          {t.reach === "drawn" && <PathPad value={pathOf(t)} onChange={(path) => set({ path })} />}
         </>
       )}
-      <H hint="Promises make it cheaper, by 35% at most">What do you give up?</H>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {keys(VOWS).map((k) => {
-          const on = t.vows.includes(k);
-          const why = vowProblem(t, k);
-          return <Tile key={k} on={on} disabled={!on && !!why} title={`${VOWS[k].name}, ${VOWS[k].off}% off`} text={VOWS[k].about} note={why && `Not now: ${why}`} onClick={() => set({ vows: on ? t.vows.filter((v) => v !== k) : [...t.vows, k] })} />;
-        })}
+    </>
+  );
+}
+
+function Rules({ t, set }: { t: Made; set: (over: Partial<Made>) => void }) {
+  const [at, setAt] = useState(0);
+  const all = stages(t);
+  const k = Math.min(at, all.length - 1);
+  const then = t.then ?? [];
+  const link = k ? then[k - 1] : null;
+  const change = (over: Partial<Step>) => set(k ? { then: then.map((x, i) => (i === k - 1 ? { ...x, ...over } : x)) } : over);
+  // What lasts can only be there once in a chain.
+  const taken = new Set(all.flatMap((x, i) => (i === k ? [] : x.effects.map((p) => p.kind).filter((e) => EFFECTS[e].max || e === "echo"))));
+  const add = () => {
+    set({ then: [...then, { when: isAimed(all[all.length - 1]) ? "hit" : "always", after: 0.3, effects: [{ kind: "damage", power: 5 }], reach: "burst", duration: 3 }] });
+    setAt(all.length);
+  };
+  const remove = () => {
+    // The drawings of that step stay, and show in every step until they are given a new one.
+    const layers = t.look.layers.map((l) => (l.step === k + 1 ? { ...l, step: undefined } : l.step && l.step > k + 1 ? { ...l, step: l.step - 1 } : l));
+    const left = then.filter((_, i) => i !== k - 1);
+    set({ then: left.length ? left : undefined, look: { ...t.look, layers } });
+    setAt(k - 1);
+  };
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Steps of the technique">
+        {all.map((x, i) => (
+          <div key={i} className="flex items-center gap-2">
+            {i > 0 && <span className="text-sm text-slate-300">{LINKS[then[i - 1].when].name.toLowerCase()}</span>}
+            <button type="button" aria-pressed={i === k} onClick={() => setAt(i)} className={`rounded-md bg-[#1d2130] px-3 py-2 text-left ring-1 ring-white/10 hover:bg-[#272c40] ${FOCUS}`} style={i === k ? { boxShadow: `inset 0 0 0 2px ${TEAL}` } : undefined}>
+              <span className="block font-semibold" style={i === k ? { color: TEAL } : undefined}>Step {i + 1}</span>
+              <span className="block text-sm text-slate-300">{x.effects.map((p) => EFFECTS[p.kind].name).join(" + ") || "Empty"}</span>
+            </button>
+          </div>
+        ))}
+        {all.length < MAX_STEPS && <button type="button" className={SMALL} onClick={add}>Add a step</button>}
       </div>
-      {lasts(t) && (
+      {all.length === 1 && <p className="mt-2 text-sm text-slate-300">Add steps to build a chain, such as: pull them in, then strike if it caught them.</p>}
+      <H>When does {k ? `step ${k + 1}` : "it"} happen?</H>
+      {link ? (
         <>
-          <H>How can they break it?</H>
           <div className="grid gap-2 sm:grid-cols-2">
-            {countersFor(t).map((k) => <Tile key={k} on={t.counter === k} title={COUNTERS[k].name} text={COUNTERS[k].about} onClick={() => set({ counter: k })} />)}
+            {keys(LINKS).map((x) => {
+              const why = (x === "hit" || x === "miss") && !isAimed(all[k - 1]) ? `Step ${k} has nothing that can hit or miss` : null;
+              return <Tile key={x} on={link.when === x} disabled={link.when !== x && !!why} title={LINKS[x].name} text={LINKS[x].about} note={why} onClick={() => change({ when: x })} />;
+            })}
           </div>
+          <div className="mt-3"><Slider label="Then wait" value={link.after} min={AFTER.min} max={AFTER.max} step={AFTER.step} unit="s" onChange={(after) => change({ after })} /></div>
         </>
+      ) : (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {keys(TRIGGERS).map((x) => <Tile key={x} on={t.trigger === x} title={TRIGGERS[x].name} text={`When ${TRIGGERS[x].when}`} onClick={() => set({ trigger: x })} />)}
+        </div>
       )}
+      <StepRules t={all[k]} set={change} taken={taken} />
+      {k > 0 && <button type="button" className={`${SMALL} mt-4`} onClick={remove}>Remove step {k + 1}</button>}
+      <div className={all.length > 1 ? "mt-8 border-t border-white/10 pt-5" : ""}>
+        <H hint={`${all.length > 1 ? "For the whole technique. " : ""}Promises make it cheaper, by 35% at most`}>What do you give up?</H>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {keys(VOWS).map((v) => {
+            const on = t.vows.includes(v);
+            const why = vowProblem(t, v);
+            return <Tile key={v} on={on} disabled={!on && !!why} title={`${VOWS[v].name}, ${VOWS[v].off}% off`} text={VOWS[v].about} note={why && `Not now: ${why}`} onClick={() => set({ vows: on ? t.vows.filter((x) => x !== v) : [...t.vows, v] })} />;
+          })}
+        </div>
+        {lasts(t) && (
+          <>
+            <H>How can they break it?</H>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {countersFor(t).map((c) => <Tile key={c} on={t.counter === c} title={COUNTERS[c].name} text={COUNTERS[c].about} onClick={() => set({ counter: c })} />)}
+            </div>
+          </>
+        )}
+      </div>
     </>
   );
 }
@@ -256,6 +318,7 @@ function LookPanel({ t, set }: { t: Made; set: (look: Look) => void }) {
           </div>
           <H>Movement</H>
           <div className="grid gap-3 sm:grid-cols-2">
+            {t.then && <Pick label="In which step" from={{ 0: "Every step", ...Object.fromEntries(stages(t).map((_, n) => [n + 1, `Step ${n + 1}`])) } as Record<string, string>} value={String(l.step ?? 0)} onChange={(v) => change({ step: Number(v) || undefined })} />}
             <Pick label="When" from={MOMENTS} value={l.when} onChange={(when) => change({ when })} />
             <Pick label="Where" from={PLACES} value={l.at} onChange={(v) => change({ at: v })} />
             <Pick label="How it moves" from={MOTIONS} value={l.motion} onChange={(motion) => change({ motion })} />
@@ -307,7 +370,7 @@ function LinesPanel({ t, set, play }: { t: Made; set: (over: Partial<Made["lines
 }
 
 /** Everything that changes how the technique fights, and nothing else. */
-const rulesOf = (t: Technique) => JSON.stringify([t.trigger, t.effects, t.reach, t.duration, t.vows, t.counter]);
+const rulesOf = (t: Technique) => JSON.stringify([t.trigger, t.effects, t.reach, t.path, t.then, t.duration, t.vows, t.counter]);
 
 function Trial({ t, legal }: { t: Made; legal: boolean }) {
   const [run, setRun] = useState<{ rules: string; done: number; won: number; failed?: boolean } | null>(null);
@@ -365,6 +428,8 @@ function Stage({ game }: { game: GameController }) {
   );
 }
 
+/** Taking over another technique leaves nothing of the old one behind. */
+const ALONE: Partial<Made> = { then: undefined, path: undefined, domain: undefined, film: undefined, cuts: undefined };
 const TABS = [["rules", "Rules"], ["look", "Look"], ["lines", "Lines"]] as const;
 
 export default function Creator({ from, who, onClose, onFight }: { from: Made | null; who: FighterId; onClose: () => void; onFight: (t: Made) => void }) {
@@ -380,7 +445,7 @@ export default function Creator({ from, who, onClose, onFight }: { from: Made | 
   const saved = useRef(JSON.stringify(t));
   useEffect(() => {
     // Waits for the slider to rest before starting over.
-    const id = setTimeout(() => t.effects.length && game.rehearse(t), 250);
+    const id = setTimeout(() => stages(t).every((x) => x.effects.length) && game.rehearse(t), 250);
     return () => clearTimeout(id);
   }, [game, t]);
   const set = (over: Partial<Made>) => {
@@ -393,7 +458,7 @@ export default function Creator({ from, who, onClose, onFight }: { from: Made | 
   const problems = validate(t);
   const named = nameProblem(t.name);
   const ready = problems.length === 0 && !named;
-  const price = t.effects.length ? buildPrice(t) : 0;
+  const price = stages(t).some((x) => x.effects.length) ? buildPrice(t) : 0;
   const keep = () => {
     const x = { ...t, name: t.name.trim() };
     saved.current = JSON.stringify(t);
@@ -440,13 +505,13 @@ export default function Creator({ from, who, onClose, onFight }: { from: Made | 
             {tab === "lines" && <LinesPanel t={t} set={(over) => set({ lines: { ...t.lines, ...over } })} play={(k) => { game.rehearse(t); game.recite(k); }} />}
             <div className="mt-8 border-t border-white/10 pt-4">
               <H>Start from another, or share this one</H>
-              <select className={FIELD} value="" onChange={(e) => { const x = library.find(e.target.value); if (x) set({ ...structuredClone(x), id: t.id, name: t.name || `${x.name} II` }); }}>
+              <select className={FIELD} value="" onChange={(e) => { const x = library.find(e.target.value); if (x) set({ ...ALONE, ...structuredClone(x), id: t.id, name: t.name || `${x.name} II` }); }}>
                 <option value="">Copy the pieces of…</option>
                 {[...library.get().filter((x) => x.id !== t.id), ...READY].map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
               </select>
               <div className="mt-2 flex gap-2">
                 <input aria-label="Technique code from a friend" placeholder="Paste a friend's code" className={FIELD} value={code} onChange={(e) => setCode(e.target.value)} />
-                <button type="button" className={SMALL} disabled={!code.trim()} onClick={() => { const x = fromCode(code); if (x) set({ ...x, id: newId() }); setCode(""); setNote(x ? `Loaded ${x.name}` : "That code doesn't work"); }}>Load</button>
+                <button type="button" className={SMALL} disabled={!code.trim()} onClick={() => { const x = fromCode(code); if (x) set({ ...ALONE, ...x, id: newId() }); setCode(""); setNote(x ? `Loaded ${x.name}` : "That code doesn't work"); }}>Load</button>
                 <button type="button" className={`${SMALL} whitespace-nowrap`} onClick={() => navigator.clipboard.writeText(toCode(t)).then(() => setNote("Code copied"), () => setCode(toCode(t)))}>Copy my code</button>
               </div>
             </div>

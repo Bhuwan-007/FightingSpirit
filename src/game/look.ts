@@ -8,7 +8,7 @@ export const SHAPES = {
 } as const;
 export type Shape = keyof typeof SHAPES;
 
-export const PLACES = { me: "On me", foe: "On them", target: "Where it lands", path: "Between us", arena: "All over the arena" } as const;
+export const PLACES = { me: "On me", foe: "On them", target: "Where it lands", path: "Along the way it goes", arena: "All over the arena" } as const;
 export type Place = keyof typeof PLACES;
 
 export const MOTIONS = {
@@ -48,6 +48,8 @@ export interface Layer {
   time: number;
   /** turns a second */
   spin: number;
+  /** which step of a chain it belongs to, from 1; without it, every step */
+  step?: number;
 }
 
 export interface World {
@@ -118,6 +120,7 @@ export function cleanLook(v: unknown): Look {
       shape: pick(SHAPES, l.shape, base.shape), at: pick(PLACES, l.at, base.at), motion: pick(MOTIONS, l.motion, base.motion), when: pick(MOMENTS, l.when, base.when), lie: pick(LIES, l.lie, base.lie),
       color: color(l.color, base.color), shade: color(l.shade, base.shade), glow: l.glow === true,
       count: Math.round(num("count")), size: num("size"), spread: num("spread"), height: num("height"), delay: num("delay"), time: num("time"), spin: num("spin"),
+      ...([1, 2, 3].includes(Number(l.step)) ? { step: Number(l.step) } : {}),
       ...(l.word ? { word: text(l.word, MAX_WORD) } : {}), ...(l.drawing ? { drawing: cleanDrawing(l.drawing) } : {}),
     };
   });
@@ -144,7 +147,8 @@ const TUMBLES = new Set<Shape>(["star", "shard", "petal", "feather", "smoke", "s
 export const POINTS = new Set<Shape>(["spike", "shard", "bolt", "drop", "feather", "slash", "petal"]);
 const smooth = (u: number) => u * u * (3 - 2 * u);
 
-export interface Scene { me: Spot; foe: Spot; target: Spot }
+/** `way`: the ground a drawn attack covers, 0 to 1, after how many seconds it sets off, and how long it takes. */
+export interface Scene { me: Spot; foe: Spot; target: Spot; way?: { at: (u: number) => Spot; from: number; run: number; /** how far it got, once it has struck something */ until?: number } | null }
 export interface Spot { x: number; y: number; z: number }
 export interface Placed extends Spot { size: number; alpha: number; roll: number; /** radians it faces, for upright pieces */ turn: number }
 
@@ -152,13 +156,32 @@ export interface Placed extends Spot { size: number; alpha: number; roll: number
 export function place(l: Layer, i: number, age: number, at: Scene, loops: boolean): Placed | null {
   // Pieces that rain, rise or loop come one after another; the rest move as one.
   const stream = loops && l.motion !== "still" && l.motion !== "orbit" ? i / l.count : l.motion === "rise" || l.motion === "fall" || l.motion === "shoot" ? seed(i, 5) * 0.35 : 0;
+  const way = loops ? null : at.way;
+  // On a drawn path, what lies along it appears as the attack comes by, and what flies follows it round every bend.
+  if (way && l.at === "path" && l.motion !== "shoot") {
+    if ((i + 0.5) / l.count > (way.until ?? 1)) return null;
+    age -= way.from + (way.run * (i + 0.5)) / l.count;
+  }
+  if (way && l.motion === "shoot") {
+    const late = l.count === 1 ? 0 : (i / l.count) * 0.22;
+    const k = (age - l.delay - way.from) / way.run - late;
+    if (age < l.delay || k >= (way.until ?? 1)) return null;
+    const c = way.at(Math.max(0, k)), n = way.at(Math.min(1, Math.max(0, k) + 0.02));
+    const wide = l.count === 1 ? 0 : l.spread * 0.5 * (seed(i, 2) - 0.5);
+    const turn = Math.atan2(n.x - c.x, n.z - c.z);
+    return {
+      x: c.x + Math.cos(turn) * wide, z: c.z - Math.sin(turn) * wide, turn, roll: (l.count > 1 && TUMBLES.has(l.shape) ? seed(i, 4) * 6.28 : 0) + age * l.spin * 6.28,
+      y: l.lie === "ground" ? c.y + 0.07 + (i % 6) * 0.004 : c.y + l.height + (l.count === 1 ? 0 : (seed(i, 6) - 0.5) * l.spread * 0.4),
+      size: l.size * (l.count === 1 ? 1 : 1 - late * 2.2) * (k < 0 ? Math.min(1, (age - l.delay) / Math.max(0.05, way.from - l.delay)) : 1), alpha: Math.min(1, (1 - k) * 10),
+    };
+  }
   let u = (age - l.delay) / l.time - (loops ? 0 : stream);
   if (u < 0) return null;
   if (loops) u = l.motion === "still" || l.motion === "orbit" ? u : (u + stream) % 1;
   else if ((u /= 1 - stream) >= 1) return null;
   const steady = loops && (l.motion === "still" || l.motion === "orbit");
   const shown = steady ? Math.min(1, u * 4) : 1;
-  const c = l.at === "me" ? at.me : l.at === "foe" ? at.foe : l.at === "arena" ? { x: 0, y: 0, z: 0 } : l.at === "target" ? at.target
+  const c = way && l.at === "path" ? way.at((i + 0.5) / l.count) : l.at === "me" ? at.me : l.at === "foe" ? at.foe : l.at === "arena" ? { x: 0, y: 0, z: 0 } : l.at === "target" ? at.target
     : { x: (at.me.x + at.target.x) / 2, y: (at.me.y + at.target.y) / 2, z: (at.me.z + at.target.z) / 2 };
   const a = (i / l.count) * Math.PI * 2 + (l.count > 1 ? seed(i, 1) * 0.5 : 0);
   // A lone piece belongs in the middle; many fill the area evenly.

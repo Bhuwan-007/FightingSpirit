@@ -12,7 +12,7 @@ const press = (over: Partial<Input>): Input => ({ ...NO_INPUT, ...over });
 
 /** Starts a fight with the two fighters face to face. */
 function duel(a: string | null, b: string | null = null, gap = 1.2) {
-  const s = createMatch(tech(a ?? ""), tech(b ?? ""));
+  const s = createMatch(tech(a ?? ""), tech(b ?? ""), 25);
   while (s.phase === "countdown") step(s, [NO_INPUT, NO_INPUT]);
   s.fighters[0].x = -gap / 2;
   s.fighters[1].x = gap / 2;
@@ -92,6 +92,22 @@ describe("basic fighting", () => {
     run(s, 3);
     expect(s.phase).toBe("roundEnd");
     expect(s.fighters[0].wins).toBe(1);
+  });
+  it("a beaten fighter keeps flying and comes down, instead of stopping in the air", () => {
+    const s = duel(null);
+    Object.assign(s.fighters[0], { y: 1, vy: 2, vx: 3, launched: true });
+    Object.assign(s.fighters[1], { hp: 0, y: 1, vy: 4, vx: 6, launched: true, stun: 30 });
+    run(s, 1);
+    expect(s.phase).toBe("roundEnd");
+    const from = s.fighters[1].x;
+    run(s, 10);
+    expect(Math.abs(s.fighters[1].x - from)).toBeGreaterThan(0.5);
+    run(s, 100);
+    const rest = { ...s.fighters[1] };
+    expect(rest.y).toBe(heightAt(rest.x, rest.z));
+    expect(s.fighters[0].hp).toBe(100);
+    run(s, 10);
+    expect(s.fighters[1].x).toBeCloseTo(rest.x, 2);
   });
 });
 
@@ -400,7 +416,7 @@ describe("the arena", () => {
     for (let i = 0; i < 20000 && s.phase !== "matchEnd"; i++) {
       const any = (): Input => ({
         mx: rand() * 2 - 1, mz: rand() * 2 - 1, light: rand() < 0.03, heavy: rand() < 0.02, dodge: rand() < 0.03, parry: rand() < 0.01,
-        tech: rand() < 0.02, jump: rand() < 0.08, run: rand() < 0.5, walk: rand() < 0.2,
+        tech: rand() < 0.02, jump: rand() < 0.08, run: rand() < 0.5, walk: rand() < 0.2, focus: rand() < 0.1, domain: rand() < 0.02,
       });
       step(s, [any(), any()]);
       for (const f of s.fighters) {

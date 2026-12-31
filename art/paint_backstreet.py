@@ -133,3 +133,19 @@ def wet():
 for i, (seed, wall, c, r, lit) in enumerate([(1, (70, 100, 96), 5, 6, .30), (2, (92, 94, 84), 4, 5, .26), (3, (54, 82, 88), 6, 7, .34)]):
     im, em = front(seed, wall, c, r, lit); save(im, f'front{i}.jpg'); save(em.resize((512, 768)), f'front{i}-lit.jpg', 80)
 im, em = shops(); save(im, 'shops.jpg'); save(em, 'shops-lit.jpg'); save(signs(), 'signs.jpg', 90); save(road(), 'road.jpg'); save(wet(), 'wet.jpg')
+
+
+def vending():
+    """The front of a drinks machine, 1 m by 2 m, and what glows in it."""
+    im = Image.new('RGB', (256, 512), (150, 44, 34)); d = ImageDraw.Draw(im); em = Image.new('RGB', im.size); e = ImageDraw.Draw(em); r = np.random.RandomState(3)
+    d.rectangle((0, 0, 255, 511), outline=INK, width=8)
+    for p in (d, e): p.rectangle((20, 22, 236, 268), fill=(214, 240, 232))
+    for j in range(3):
+        for i in range(6):
+            x, y = 28 + i * 35, 34 + j * 78; c = [(196, 52, 40), (44, 110, 120), (226, 170, 60), (70, 130, 80), (232, 232, 220)][r.randint(5)]
+            for p in (d, e): p.rectangle((x, y, x + 24, y + 50), fill=tuple(int(v * .7) for v in c)); p.rectangle((x, y + 18, x + 24, y + 30), fill=(240, 236, 220)); p.rectangle((x + 5, y + 58, x + 19, y + 64), fill=(255, 90, 50))
+    f = ImageFont.truetype(FONT, 40); d.text((128, 306), 'つめたい', font=f, fill=(255, 236, 210), anchor='mm'); d.rectangle((40, 400, 216, 470), fill=INK); d.rectangle((48, 408, 208, 440), fill=(52, 66, 66)); d.rectangle((190, 338, 226, 384), fill=(60, 70, 70), outline=INK, width=4)
+    return grime(im, 40, .6), em
+
+
+im, em = vending(); save(im, 'vending.jpg'); save(em, 'vending-lit.jpg')

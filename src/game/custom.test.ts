@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import { createBot, think } from "./bot";
 import { clean, EXAMPLES, finish, fromCode, nameProblem, READY, toCode } from "./custom";
 import { cleanLook, ends, layer, MOMENTS, MOTIONS, place, PLACES, SHAPES } from "./look";
-import { ARENA_RADIUS, canDodge, canParry, castOf, createMatch, effectOf, NO_INPUT, sealedMove, step, TPS, type GameEvent, type Input, type State } from "./sim";
-import { castDelay, countersFor, EFFECTS, energyCost, REACHES, TRIGGERS, validate, VOWS, type EffectKind, type Part, type Reach, type Technique, type Trigger, type Vow } from "./techniques";
+import { ARENA_RADIUS, canDodge, canParry, castOf, createMatch, effectOf, NO_INPUT, sealedMove, step, techReady, TPS, type GameEvent, type Input, type State } from "./sim";
+import { cleanPath, lengthOf, MAX_PATH, READY_PATHS, STRAIGHT, tidy, type Path } from "./path";
+import { castDelay, countersFor, EFFECTS, energyCost, LINKS, REACHES, TRIGGERS, validate, VOWS, type Link, type Step, type EffectKind, type Part, type Reach, type Technique, type Trigger, type Vow } from "./techniques";
 
 const press = (over: Partial<Input>): Input => ({ ...NO_INPUT, ...over });
 const tech = (over: Partial<Technique> & { effects: Part[] }): Technique =>
   finish({ id: "t", name: "T", type: "", trigger: "press", duration: 5, vows: [], counter: "hit2", reach: "burst", rule: "", beat: "", ...over });
 
 function duel(t: Technique, gap = 2, foe: Technique | null = null) {
-  const s = createMatch(t, foe);
+  const s = createMatch(t, foe, 25);
   while (s.phase === "countdown") step(s, [NO_INPUT, NO_INPUT]);
   s.fighters[0].x = -gap / 2;
   s.fighters[1].x = gap / 2;
@@ -26,6 +27,7 @@ function run(s: State, ticks: number, a: Input = NO_INPUT, b: Input = NO_INPUT) 
   return events;
 }
 const cast = press({ tech: true });
+const steps = (e: GameEvent[]) => e.filter((x) => x.kind === "step").length;
 
 describe("aimed effects", () => {
   it("damage gives at least 0.3s to react, then lands", () => {
@@ -164,12 +166,130 @@ describe("triggers and vows", () => {
   });
 });
 
+describe("drawn paths", () => {
+  const ahead: Path = { points: tidy([0, 9], "me"), from: "me", pace: "steady" };
+  const hook: Path = { points: tidy([4, 1, 4, 6, 0, 6], "me"), from: "me", pace: "steady" };
+  const drawn = (path: Path, more: Partial<Technique> = {}) => tech({ effects: [{ kind: "damage", power: 10 }], reach: "drawn", path, ...more });
+  it("reach them after the time it takes to fly there", () => {
+    const s = duel(drawn(ahead), 6);
+    s.props = [];
+    run(s, 24, cast);
+    expect(s.fighters[1].hp).toBe(100);
+    const events = run(s, 40);
+    expect(s.fighters[1].hp).toBe(90);
+    expect(events.filter((e) => e.kind === "blast")).toHaveLength(1);
+  });
+  it("go round a pillar that would stop a straight one", () => {
+    const wall = { id: 90, kind: "pillar" as const, x: 0, y: 0, z: 0, r: 0.5, hp: 18, lastHitSwing: -1 };
+    const hp = (p: Path) => { const s = duel(drawn(p), 6); s.fighters.forEach((f) => (f.z = 0)); s.props = [wall]; run(s, 110, cast); return s.fighters[1].hp; };
+    expect(hp(ahead)).toBe(100);
+    expect(hp(hook)).toBe(90);
+  });
+  it("can be rolled through, and miss someone who has walked away", () => {
+    const s = duel(drawn(ahead), 6);
+    s.props = [];
+    run(s, 36, cast);
+    const events = run(s, 40, NO_INPUT, press({ dodge: true, mz: 1 }));
+    expect(s.fighters[1].hp).toBe(100);
+    expect(events.some((e) => e.kind === "blast" && !e.hit)).toBe(true);
+  });
+  it("stretch to where they stand, and turn with the caster", () => {
+    for (const gap of [4, 6, 9]) {
+      const s = duel(drawn(hook), gap);
+      s.props = [];
+      s.fighters[0].z = 2;
+      s.fighters[1].z = -1;
+      run(s, 110, cast);
+      expect(s.fighters[1].hp, `${gap} m`).toBe(90);
+    }
+  });
+  it("all catch someone who stands still, when they come ready-made", () => {
+    for (const from of ["me", "them"] as const) for (const [name, points] of READY_PATHS[from]) for (const gap of [4.5, 6, 8.5]) {
+      const s = duel(drawn({ points: tidy(points, from), from, pace: "steady" }), gap);
+      s.props = [];
+      run(s, 150, cast);
+      expect(s.fighters[1].hp, `${name} at ${gap} m`).toBe(90);
+    }
+  });
+  it("are cleaned up, capped, and never change when saved again", () => {
+    const wild = cleanPath({ points: Array.from({ length: 400 }, (_, i) => Math.sin(i) * 90), from: "them", pace: "toString" });
+    expect(lengthOf(wild.points)).toBeLessThanOrEqual(MAX_PATH + 0.2);
+    expect(wild.pace).toBe("steady");
+    expect(cleanPath(wild)).toEqual(wild);
+    for (const p of [ahead, hook]) expect(cleanPath(p)).toEqual(p);
+    for (const bad of [null, { points: [1] }, { points: ["a", "b", "c", "d"] }, { points: [0, 0, 0.1, 0] }]) expect(cleanPath(bad).points).toEqual(STRAIGHT.points);
+  });
+});
+
+describe("chains", () => {
+  const second = (when: Link, more: Partial<Step> = {}): Step => ({ when, after: 0.3, effects: [{ kind: "damage", power: 10 }], reach: "all", duration: 5, ...more });
+  const chain = (then: Step[], more: Partial<Technique> = {}) => tech({ effects: [{ kind: "damage", power: 5 }], then, ...more });
+  it("go on after a hit, or after a miss, as they were told to", () => {
+    for (const [when, gap, goes] of [["hit", 2, 1], ["hit", 8, 0], ["miss", 2, 0], ["miss", 8, 1], ["always", 2, 1], ["always", 8, 1]] as const) {
+      expect(steps(run(duel(chain([second(when)]), gap), 60, cast)), `${when} at ${gap} m`).toBe(goes);
+    }
+  });
+  it("wait for a dodge, for them to come close, or for another press, and give up in time", () => {
+    const hit = (s: State) => s.fighters[1].hp;
+    const dodge = duel(chain([second("dodge")]), 8);
+    expect(steps(run(dodge, 60, cast))).toBe(0);
+    expect(steps(run(dodge, 60, NO_INPUT, press({ dodge: true })))).toBe(1);
+    const near = duel(chain([second("near")]), 8);
+    expect(steps(run(near, 60, cast))).toBe(0);
+    near.fighters[1].x = near.fighters[0].x + 2;
+    run(near, 90);
+    expect(hit(near)).toBe(90);
+    const again = duel(chain([second("again")]), 8);
+    run(again, 60, cast);
+    expect(techReady(again, 0)).toBe(false);
+    expect(steps(run(again, 60, cast))).toBe(1);
+    const late = duel(chain([second("again")]), 8);
+    run(late, 60 * 4, cast);
+    expect(late.chains).toHaveLength(0);
+    expect(steps(run(late, 60, cast))).toBe(0);
+  });
+  it("cost energy once, and break when the caster is hit in between", () => {
+    const s = duel(chain([second("always", { after: 2 })]), 1.4);
+    const before = s.fighters[0].energy;
+    run(s, 50, cast);
+    expect(before - s.fighters[0].energy).toBeLessThan(energyCost(s.fighters[0].technique!) + 1);
+    const events = run(s, 180, NO_INPUT, press({ light: true }));
+    expect(events.some((e) => e.kind === "cancelled")).toBe(true);
+    expect(steps(events)).toBe(0);
+  });
+  it("leave a way out between a hit and the next one", () => {
+    const s = duel(chain([second("hit", { after: 0.2, reach: "burst" })]), 2);
+    run(s, 25, cast);
+    expect(s.fighters[1].hp).toBe(95);
+    for (let i = 0; i < 60; i++) step(s, [NO_INPUT, press({ dodge: true, mx: 1 })]);
+    expect(s.fighters[1].hp).toBe(95);
+  });
+  it("run three steps in order, each with its own effect", () => {
+    const s = duel(chain([second("always", { effects: [{ kind: "heal", power: 5 }] }), second("always", { effects: [{ kind: "slow" }], duration: 4 })]), 2);
+    s.fighters[0].hp = 50;
+    run(s, 160, cast);
+    expect(s.fighters[0].hp).toBe(55);
+    expect(effectOf(s, 0)).toMatchObject({ step: 2, landed: true });
+  });
+  it("are priced by their steps, and checked step by step", () => {
+    const one = tech({ effects: [{ kind: "damage", power: 10 }] });
+    const two = (when: Link) => energyCost(chain([second(when, { reach: "burst" })], { effects: one.effects }));
+    expect(two("always")).toBe(energyCost(one) * 2);
+    expect(two("hit")).toBeLessThan(two("always"));
+    expect(validate(chain([second("hit")], { effects: [{ kind: "heal", power: 5 }] })).join()).toContain("step 2");
+    expect(validate(chain([second("always", { effects: [{ kind: "slow" }] })], { effects: [{ kind: "slow" }] })).join()).toContain("earlier step");
+    expect(validate(chain([second("hit"), second("hit"), second("hit")])).join()).toContain("3 steps");
+  });
+});
+
 describe("made by players", () => {
   it("every ready one is legal and survives being shared", () => {
     for (const t of READY) expect(validate(t), t.name).toEqual([]);
     for (const t of EXAMPLES) {
       const back = fromCode(toCode(t))!;
-      expect({ ...back, id: t.id }).toEqual(JSON.parse(JSON.stringify(t)));
+      // Hand-made camera work belongs to the ready-made one only: a copy is drawn from its shapes.
+      expect(back.film).toBeUndefined();
+      expect({ ...back, id: t.id }).toEqual(JSON.parse(JSON.stringify({ ...t, film: undefined, domain: undefined, cuts: undefined })));
     }
   });
   it("rejects nonsense, and repairs what it can", () => {
@@ -185,7 +305,7 @@ describe("made by players", () => {
     expect(nameProblem("  ")).toBeTruthy();
     expect(nameProblem("Last Candle")).toBeNull();
   });
-  it("any legal mix of pieces plays without breaking a limit", { timeout: 60_000 }, () => {
+  it("any legal mix of pieces, chains and paths plays without breaking a limit", { timeout: 60_000 }, () => {
     let n = 11;
     const rand = () => (n = (n * 16807) % 2147483647) / 2147483647;
     const one = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
@@ -196,26 +316,33 @@ describe("made by players", () => {
           effects: kinds.map((kind) => ({ kind, ...(EFFECTS[kind].power ? { power: EFFECTS[kind].power!.min + Math.floor(rand() * 8) } : {}), ...(kind === "seal" ? { move: one(["heavy", "parry", "jump"] as const) } : {}) })),
           trigger: one(Object.keys(TRIGGERS) as Trigger[]), reach: one(Object.keys(REACHES) as Reach[]), duration: one([3, 4, 5, 10]), vows: (Object.keys(VOWS) as Vow[]).filter(() => rand() < 0.25),
         });
+        for (let k = Math.floor(rand() * 3); k > 0; k--) {
+          const kind = one(Object.keys(EFFECTS) as EffectKind[]);
+          (t.then ??= []).push({ when: one(Object.keys(LINKS) as Link[]), after: 0.2 + Math.floor(rand() * 10) / 10, effects: [{ kind, ...(EFFECTS[kind].power ? { power: EFFECTS[kind].power!.min } : {}) }], reach: one(Object.keys(REACHES) as Reach[]), duration: 3 });
+        }
+        for (const x of [t, ...(t.then ?? [])]) if (x.reach === "drawn") x.path = cleanPath({ points: Array.from({ length: 24 }, () => rand() * 16 - 8), from: one(["me", "them"]), pace: one(["slow", "steady", "fast"]) });
         const c = { ...t, counter: one(countersFor(t)) };
         if (validate(c).length === 0) return c;
       }
     };
-    let casts = 0;
-    for (let k = 0; k < 60; k++) {
+    let casts = 0, went = 0;
+    for (let k = 0; k < 90; k++) {
       const s = createMatch(any(), any());
       const bots = [createBot(one(["rusher", "patient", "keepaway"]), k), createBot(one(["rusher", "patient", "keepaway"]), k + 500)];
       while (s.phase !== "matchEnd" && s.tick < TPS * 60 * 20) {
         step(s, [think(bots[0], s, 0), think(bots[1], s, 1)]);
+        went += steps(s.events);
         casts += s.events.filter((e) => e.kind === "cast").length;
         for (const f of s.fighters) {
           if (!Number.isFinite(f.x + f.y + f.z + f.hp + f.energy + f.shield) || f.hp < 0 || f.hp > 100 || f.energy < 0 || f.mended > 20) throw new Error(`bad state with ${JSON.stringify(f.technique)}`);
           if (Math.hypot(f.x, f.z) > ARENA_RADIUS) throw new Error("outside the arena");
         }
-        if (s.casts.length > 2 || s.effects.length > 2) throw new Error("too much at once");
+        if (s.casts.length > 2 || s.chains.length > 2 || s.effects.length > 6) throw new Error("too much at once");
       }
       expect(s.phase).toBe("matchEnd");
     }
     expect(casts).toBeGreaterThan(200);
+    expect(went).toBeGreaterThan(60);
   });
   it("shows a cast for exactly as long as it takes", () => {
     const t = tech({ effects: [{ kind: "damage", power: 10 }], vows: ["telegraph"], reach: "spot" });

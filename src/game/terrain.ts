@@ -1,5 +1,12 @@
 // The shape of the arena: a floor, a raised terrace at the back with three stairways, and props.
 // Mirrored left to right so neither fighter starts with an advantage.
+import { along, groundAt, type Wall } from "./city";
+
+/** The walls of the open city, while someone is out in it. An arena has none. */
+let city: Wall[] | null = null;
+export const standIn = (walls: Wall[] | null) => void (city = walls);
+export const inCity = () => city;
+
 export const TERRACE_Z = -5.6;
 export const TERRACE_HEIGHT = 1.2;
 export const STAIR_FOOT_Z = -3.4;
@@ -32,6 +39,7 @@ export const PROP_SIZE: Record<PropKind, { r: number; hp: number; height: number
 };
 
 export function heightAt(x: number, z: number) {
+  if (city) return groundAt(x, z);
   if (z <= TERRACE_Z) return TERRACE_HEIGHT;
   if (z < STAIR_FOOT_Z && STAIRS.some((s) => Math.abs(x - s) <= STAIR_HALF)) {
     return (TERRACE_HEIGHT * (STAIR_FOOT_Z - z)) / (STAIR_FOOT_Z - TERRACE_Z);
@@ -53,6 +61,11 @@ export function coverBetween(props: Prop[], a: { x: number; y: number; z: number
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const len = dx * dx + dz * dz;
+  if (city) {
+    const t = along(a.x, a.z, b.x, b.z);
+    // A wall counts as a stone that cannot be broken.
+    if (t < 1) return { id: -1, kind: "stone", x: a.x + dx * t, y: 0, z: a.z + dz * t, r: 0.1, hp: Infinity, lastHitSwing: -1 } satisfies Prop;
+  }
   return props.find((p) => {
     if (!standing(p) || Math.abs(p.y - a.y) > 1 || len < 0.0001) return false;
     const t = ((p.x - a.x) * dx + (p.z - a.z) * dz) / len;

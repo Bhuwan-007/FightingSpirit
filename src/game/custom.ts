@@ -1,8 +1,14 @@
 // Techniques made by players: rules, look and lines together. Saved in the browser and shared as a code.
 import { cleanLines, cleanLook, layer, type Lines, type Look } from "./look";
-import { countersFor, COUNTERS, describe, EFFECTS, REACHES, SEALABLE, TECHNIQUES, TRIGGERS, VOWS, type Counter, type EffectKind, type Part, type Reach, type Sealable, type Technique, type Trigger, type Vow } from "./techniques";
+import { cleanPath, READY_PATHS, tidy } from "./path";
+import { AFTER, countersFor, COUNTERS, describe, EFFECTS, LINKS, MAX_STEPS, REACHES, type Link, type Step, SEALABLE, TECHNIQUES, TRIGGERS, VOWS, type Counter, type EffectKind, type Part, type Reach, type Sealable, type Technique, type Trigger, type Vow } from "./techniques";
 
-export interface Made extends Technique { look: Look; lines: Lines }
+export interface Made extends Technique {
+  /** has its own hand-made fire, body motion and camera work, which the creator cannot change */
+  film?: boolean;
+  /** draws its own invisible cuts */
+  cuts?: boolean;
+  look: Look; lines: Lines }
 
 export const MAX_NAME = 28;
 /** Names that belong to other people's stories. A player report handles the rest. */
@@ -28,7 +34,7 @@ export function clean(v: unknown): Made | null {
   if (!v || typeof v !== "object") return null;
   const t = v as Record<string, unknown>;
   if (!Array.isArray(t.effects) || !own<Trigger>(TRIGGERS, t.trigger)) return null;
-  const effects = t.effects.slice(0, 6).flatMap((p): Part[] => {
+  const partsOf = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 6).flatMap((p): Part[] => {
     const kind = (p as Part | null)?.kind;
     if (!own<EffectKind>(EFFECTS, kind)) return [];
     const lim = EFFECTS[kind].power;
@@ -36,11 +42,22 @@ export function clean(v: unknown): Made | null {
     const move = (p as Part).move;
     return [{ kind, ...(lim ? { power: Number.isFinite(n) ? n : lim.start } : {}), ...(kind === "seal" ? { move: own<Sealable>(SEALABLE, move) ? move : "heavy" } : {}) }];
   });
+  const effects = partsOf(t.effects);
   if (!effects.length) return null;
+  const bodyOf = (x: Record<string, unknown>) => {
+    const reach = own<Reach>(REACHES, x.reach) ? x.reach : "burst";
+    return { reach, ...(reach === "drawn" ? { path: cleanPath(x.path) } : {}), duration: Math.round(Number(x.duration)) || 5 };
+  };
+  const then = (Array.isArray(t.then) ? t.then : []).slice(0, MAX_STEPS - 1).flatMap((v): Step[] => {
+    const x = (v ?? {}) as Record<string, unknown>;
+    const parts = partsOf(x.effects);
+    const after = Math.round(Number(x.after) * 10) / 10;
+    return parts.length ? [{ when: own<Link>(LINKS, x.when) ? x.when : "always", after: Number.isFinite(after) ? Math.max(AFTER.min, Math.min(AFTER.max, after)) : 0.3, effects: parts, ...bodyOf(x) }] : [];
+  });
   const short = (x: unknown, most: number) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, most) : "");
   return finish({
     id: /^my-[a-z0-9]{1,24}$/.test(String(t.id)) ? String(t.id) : newId(), name: short(t.name, MAX_NAME) || "Unnamed", type: short(t.type, 20),
-    trigger: t.trigger, effects, reach: own<Reach>(REACHES, t.reach) ? t.reach : "burst", duration: Math.round(Number(t.duration)) || 5,
+    trigger: t.trigger, effects, ...bodyOf(t), ...(then.length ? { then } : {}),
     vows: Array.isArray(t.vows) ? [...new Set(t.vows.filter((x): x is Vow => own<Vow>(VOWS, x)))] : [],
     counter: own<Counter>(COUNTERS, t.counter) ? t.counter : "hit2", rule: "", beat: "", look: cleanLook(t.look), lines: cleanLines(t.lines),
   });
@@ -65,6 +82,17 @@ const make = (id: string, name: string, type: string, rules: Pick<Technique, "tr
 
 /** Ready to play, and to take apart as a starting point. */
 export const EXAMPLES: Made[] = [
+  // A trial of the feel, after Sukuna in Jujutsu Kaisen. Private use only: it needs its own name and idea before this game is published.
+  { ...make("dismantle", "Dismantle", "Trial: after Sukuna", { trigger: "press", effects: [{ kind: "damage", power: 16 }], reach: "line", vows: ["weak"] }, {
+    world: null, layers: [layer({ shape: "slash", at: "target", when: "land", count: 5, spread: 0.8, size: 2.6, height: 1.1, time: 0.35, color: "#ffffff", shade: "#7a0f2b" })],
+  }, { cast: "", finish: "Know your place.", voice: "cold" }), cuts: true,
+    domain: { name: "Malevolent Shrine", rule: "Every 0.75s a cut lands on whoever is inside, wherever they stand.", seconds: 8, every: 0.75, damage: 5 } },
+  { ...make("cinder-script", "Cinder Script", "Fire", { trigger: "press", effects: [{ kind: "damage", power: 16 }, { kind: "push" }], reach: "line", vows: ["once"] }, {
+    world: null, layers: [
+      layer({ shape: "flame", motion: "swirl", count: 14, spread: 1.4, size: 0.5, height: 1.2, time: 0.45, color: "#ff9b3d", shade: "#d8342c", glow: true }),
+      layer({ shape: "flame", at: "path", when: "land", motion: "erupt", count: 24, spread: 0.7, size: 2, time: 0.9, color: "#ffb347", shade: "#d8342c", glow: true }),
+    ],
+  }, { cast: "", finish: "That was the last page.", voice: "calm" }), film: true },
   make("last-candle", "Last Candle", "Fire", { trigger: "last", effects: [{ kind: "damage", power: 15 }, { kind: "shield", power: 10 }, { kind: "haste" }], duration: 10, vows: ["telegraph", "blood"] }, {
     world: null, layers: [
       layer({ shape: "flame", motion: "gather", count: 14, spread: 3.2, size: 0.7, height: 0.6, time: 1.3, color: "#ff9b3d", shade: "#d8342c", glow: true }),
@@ -107,6 +135,45 @@ export const EXAMPLES: Made[] = [
       layer({ shape: "eye", at: "arena", when: "during", motion: "orbit", lie: "upright", count: 6, spread: 7.4, size: 2.2, height: 3.8, time: 3, spin: -0.04, color: "#ffd9e2", shade: "#c2305c" }),
     ],
   }, { cast: "Every wall here belongs to me.", finish: "There was no room for two.", voice: "cold" }),
+  // Three that are built from steps and drawn paths.
+  make("red-thread", "Red Thread", "Fate", {
+    trigger: "press", effects: [{ kind: "pull" }], reach: "drawn",
+    // Swings wide to the right and comes back in from the side.
+    path: { points: tidy(READY_PATHS.me[1][1], "me"), from: "me", pace: "steady" },
+    then: [{ when: "hit", after: 0.2, effects: [{ kind: "damage", power: 12 }], reach: "burst", duration: 5 }],
+  }, {
+    world: null, layers: [
+      layer({ shape: "chain", at: "path", step: 1, motion: "still", count: 40, spread: 0, size: 0.42, height: 1, time: 0.9, color: "#ff3d5e", shade: "#7a0f2b", glow: true }),
+      layer({ shape: "spike", step: 1, motion: "shoot", count: 5, spread: 0.7, size: 0.7, height: 1, time: 0.7, color: "#ff8a9d", shade: "#c21d40", glow: true }),
+      layer({ shape: "slash", at: "target", step: 2, when: "land", count: 7, spread: 1.6, size: 2.6, height: 1.1, time: 0.45, color: "#ff3d5e", shade: "#7a0f2b", glow: true }),
+      layer({ shape: "ring", at: "target", step: 2, when: "land", lie: "ground", count: 1, size: 2, spread: 5, time: 0.5, color: "#ff8a9d", shade: "#c21d40" }),
+    ],
+  }, { cast: "We were always going to meet.", finish: "The thread does not break.", voice: "calm" }),
+  make("moth-lantern", "Moth Lantern", "Light", {
+    trigger: "press", effects: [{ kind: "damage", power: 5 }], reach: "drawn", vows: ["heavy"], duration: 4,
+    path: { points: tidy(READY_PATHS.them[0][1], "them"), from: "them", pace: "steady" },
+    then: [{ when: "miss", after: 0.3, effects: [{ kind: "slow" }], reach: "spot", duration: 3 }],
+  }, {
+    world: null, layers: [
+      layer({ shape: "petal", step: 1, motion: "shoot", count: 9, spread: 1, size: 0.5, height: 1.1, time: 0.8, spin: 0.8, color: "#ffe9a8", shade: "#c98a2b", glow: true }),
+      layer({ shape: "orb", at: "path", step: 1, motion: "rise", count: 30, spread: 0.3, size: 0.2, height: 1.6, time: 0.9, color: "#fff3c9", shade: "#e0a63a", glow: true }),
+      layer({ shape: "petal", at: "target", step: 2, motion: "fall", count: 18, spread: 1.6, size: 0.4, height: 3, time: 1, color: "#d9cfff", shade: "#6f5bb0" }),
+      layer({ shape: "eye", at: "target", step: 2, when: "land", lie: "ground", count: 1, size: 3.2, spread: 1, time: 0.8, color: "#ffe9a8", shade: "#7d62b8", glow: true }),
+    ],
+  }, { cast: "Come to the light.", finish: "They always circle back.", voice: "whisper" }),
+  make("second-page", "Second Page", "Ink", {
+    trigger: "press", effects: [{ kind: "push" }], reach: "burst", vows: ["telegraph"],
+    then: [
+      { when: "again", after: 0.2, effects: [{ kind: "damage", power: 5 }], reach: "drawn", duration: 5, path: { points: tidy(READY_PATHS.me[2][1], "me"), from: "me", pace: "fast" } },
+    ],
+  }, {
+    world: null, layers: [
+      layer({ shape: "word", word: "ONE", step: 1, lie: "ground", count: 1, size: 3.4, spread: 0, time: 1.2, color: "#f4f0ff", shade: "#39324f" }),
+      layer({ shape: "smoke", step: 1, when: "land", count: 16, spread: 3.2, size: 1.1, time: 0.6, color: "#4a4066", shade: "#15101f" }),
+      layer({ shape: "smoke", at: "path", step: 2, motion: "still", count: 30, spread: 0.25, size: 0.9, height: 0.7, time: 0.7, color: "#3a2f52", shade: "#120c1e" }),
+      layer({ shape: "word", word: "TWO", at: "target", step: 2, when: "land", count: 1, size: 2.4, height: 1.4, time: 0.8, color: "#f4f0ff", shade: "#39324f" }),
+    ],
+  }, { cast: "", finish: "The end.", voice: "cold" }),
 ];
 
 /** The four first techniques, with a look of their own. */

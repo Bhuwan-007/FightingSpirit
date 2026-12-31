@@ -6,6 +6,8 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { attackOf, BLAST, DIVE_FLY, DIVE_ROLL, GUARD_STEP, JUMP_RISE, JUMP_WIND, TPS, WALL_TICKS, type Move } from "@/game/sim";
 import { heightAt, TERRACE_HEIGHT, TERRACE_Z } from "@/game/terrain";
 import type { Voice } from "@/game/look";
+import { auraMaterial } from "./energy";
+import { air, LAMP_GLSL } from "./light";
 import { Feet, Fold, Grip, Joins, levelHead, Palms, UP, type BLOWS } from "./body";
 import type { FighterDef, Gait, GaitName, Style } from "./fighters";
 import { LOOSE, Sway } from "./sway";
@@ -14,6 +16,9 @@ export interface Model {
   scene: THREE.Object3D;
   animations: THREE.AnimationClip[];
 }
+
+const OPEN_WATER = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+OPEN_WATER.needsUpdate = true;
 
 const LIGHT = new THREE.Vector3(0.42, 0.9, 0.72).normalize();
 
@@ -24,21 +29,26 @@ attribute vec3 tint;
 attribute vec3 shade;
 attribute vec3 glint;
 attribute float mood;
+attribute float glow;
 uniform float face;
+varying float vGlow;
 varying vec3 vTint;
 varying vec3 vShade;
 varying vec3 vGlint;
 varying vec3 vN;
+varying vec3 vWorld;
 void main() {
   vTint = tint;
   vShade = shade;
   vGlint = glint;
+  vGlow = glow;
   #include <beginnormal_vertex>
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
   #include <begin_vertex>
   #include <skinning_vertex>
   vN = mat3(modelMatrix) * objectNormal;
+  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
   // Only one expression is drawn; the others are folded away outside the picture.
   if (mood > -0.5 && abs(mood - face) > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -53,12 +63,29 @@ varying vec3 vTint;
 varying vec3 vShade;
 varying vec3 vGlint;
 varying vec3 vN;
+varying vec3 vWorld;
+uniform float inked;
+uniform vec3 uRim;
+uniform vec3 uEye;
+varying float vGlow;
+${LAMP_GLSL.replace(/unshaded\(at, uLamp\[i\]\)/g, "1.0")}
 void main() {
   vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
   float sun = dot(n, light);
   float lit = step(0.3, sun);
   vec3 c = mix(mix(vShade, vTint, lit), vGlint, step(0.91, sun));
   c = mix(c, ghostTint * mix(0.45, 1.0, lit), ghost);
+  c *= uNight;
+  // Flames paint their side of the body in flat steps, and the cold street edges the other.
+  for (int i = 0; i < 2; i++) {
+    vec3 to = uLamp[i] - vWorld;
+    float near = reachOf(to);
+    float face_ = dot(n, normalize(to));
+    c += (vTint + 0.05) * uHeat[i] * near * (0.10 + 0.38 * step(0.12, face_) + 0.34 * step(0.62, face_)) * inked;
+  }
+  float edge = 1.0 - abs(dot(n, normalize(cameraPosition - vWorld)));
+  c += uRim * step(0.66, edge) * step(-0.25, n.y) * inked * (0.35 + vTint);
+  c += (uEye + vTint * dot(uEye, vec3(0.5))) * vGlow;
   c = mix(c, vec3(1.0), flash);
   gl_FragColor = vec4(c, mix(1.0, 0.72, ghost));
   #include <colorspace_fragment>
@@ -77,6 +104,9 @@ uniform float ghost;
 uniform vec3 ghostTint;
 uniform sampler2D uWet;
 uniform mat4 projectionMatrix;
+uniform vec3 uNight;
+uniform vec3 uLamp[2];
+uniform vec3 uHeat[2];
 varying vec3 vTint;
 varying vec3 vShade;
 varying vec3 vGlint;
@@ -89,7 +119,8 @@ void main() {
   float water = smoothstep(0.5, 0.62, texture2D(uWet, p.xz / 26.0 + 0.5).r);
   if (water < 0.05 || length(p.xz) > 12.5 || p.z < -5.5) discard;
   vec3 c = mix(vShade, vTint, step(0.3, dot(normalize(vN), light)));
-  c = mix(c, ghostTint, ghost * 0.7) * vec3(0.72, 0.82, 0.95);
+  c = mix(c, ghostTint, ghost * 0.7) * vec3(0.72, 0.82, 0.95) * uNight;
+  for (int i = 0; i < 2; i++) { vec3 to = uLamp[i] - vAt * vec3(1.0, -1.0, 1.0); c += vTint * uHeat[i] / (1.0 + dot(to, to) * 0.13) * 0.4; }
   c = mix(c, vec3(1.0), flash);
   vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
   gl_FragDepth = clip.z / clip.w * 0.5 + 0.5 - 0.00012 + length(d) * 0.000002;
@@ -107,7 +138,7 @@ function fill(geometry: THREE.BufferGeometry, name: string, c: THREE.Color) {
 const cache = new WeakMap<THREE.Object3D, Map<string, { body: THREE.BufferGeometry; ink: THREE.BufferGeometry }>>();
 
 /** Merges the model's many parts into two, storing each part's colours on its vertices. */
-function geometries(source: THREE.Object3D, ember: FighterDef["ember"] | null) {
+function geometries(source: THREE.Object3D, ember: FighterDef["ember"] | null, iris: string[]) {
   const key = ember ? "ember" : "plain";
   const known = cache.get(source)?.get(key);
   if (known) return known;
@@ -121,6 +152,8 @@ function geometries(source: THREE.Object3D, ember: FighterDef["ember"] | null) {
     g.setIndex(o.geometry.index);
     let tint = m.color.clone();
     let shade = new THREE.Color().fromArray(m.userData.shade as number[]);
+    const own = /#[0-9a-f]{6}/.exec(m.name)?.[0] ?? "";
+    g.setAttribute("glow", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(m.userData.mood !== undefined && iris.includes(own) ? 1 : 0), 1));
     const swap = ember ? ember[/#[0-9a-f]{6}/.exec(m.name)?.[0] ?? ""] : undefined;
     if (swap) {
       tint = new THREE.Color(swap[0]);
@@ -219,6 +252,11 @@ export class FighterActor {
   private weights = new Map<string, number>();
   private uniforms;
   private mirror: THREE.SkinnedMesh | null = null;
+  private wet: THREE.Texture | null = null;
+  readonly energy = new THREE.Color();
+  private aura: THREE.SkinnedMesh | null = null;
+  private power = { value: 0 };
+  private fists: THREE.Object3D[] = [];
   /** turning parts, how fast they turn, and how they sit at rest */
   private wheels: { o: THREE.Object3D; rate: number; rest: THREE.Quaternion }[];
   private halo: THREE.Object3D | undefined;
@@ -257,6 +295,8 @@ export class FighterActor {
   private falling = 0;
   /** a short move that plays on after the fight has already freed the fighter */
   private after: { clip: string; t: number } | null = null;
+  /** a clip of the whole body that a technique brings, and how many ticks into it */
+  private act: { clip: string; t: number } | null = null;
   private voice: Voice | null = null;
   private castT = -1;
   private castWait = 0;
@@ -265,17 +305,20 @@ export class FighterActor {
   private blinkT = 0;
   private style: Style;
 
-  constructor(private def: FighterDef, model: Model, look: { ember: boolean; ghost: boolean; puddles?: THREE.Texture | null; technique: string | null }) {
+  constructor(private def: FighterDef, model: Model, look: { ember: boolean; ghost: boolean; puddles?: THREE.Texture | null; technique: string | null; energy?: string }) {
     this.style = def.styles[look.technique ?? ""] ?? def.styles[""];
     const scene = clone(model.scene);
     const parts: THREE.SkinnedMesh[] = [];
     scene.traverse((o) => {
       if (o instanceof THREE.SkinnedMesh) parts.push(o);
     });
-    const { body, ink } = geometries(model.scene, look.ember ? def.ember : null);
+    const { body, ink } = geometries(model.scene, look.ember ? def.ember : null, def.iris);
     this.uniforms = {
+      ...air,
+      inked: { value: 1 },
       light: { value: LIGHT },
       flash: { value: 0 },
+      uEye: { value: new THREE.Color(0, 0, 0) },
       face: { value: 0 },
       ghost: { value: look.ghost ? 1 : 0 },
       ghostTint: { value: new THREE.Color(look.ember ? "#ffd9a8" : "#b9fff2") },
@@ -291,8 +334,18 @@ export class FighterActor {
       first.parent!.add(mesh);
     };
     add(body, material(THREE.DoubleSide, this.uniforms), !look.ghost);
-    add(ink, material(THREE.FrontSide, { ...this.uniforms, flash: { value: 0 }, ghostTint: { value: new THREE.Color("#ffffff") } }), false);
+    add(ink, material(THREE.FrontSide, { ...this.uniforms, inked: { value: 0 }, flash: { value: 0 }, ghostTint: { value: new THREE.Color("#ffffff") } }), false);
+    if (look.energy) {
+      this.energy.set(look.energy);
+      this.aura = new THREE.SkinnedMesh(body, auraMaterial(this.energy, this.power));
+      this.aura.bind(first.skeleton, first.bindMatrix);
+      this.aura.frustumCulled = false;
+      this.aura.visible = false;
+      first.parent!.add(this.aura);
+      this.fists = [scene.getObjectByName("Fingers1_L") ?? scene.getObjectByName("Hand_L")!, scene.getObjectByName("Fingers1_R") ?? scene.getObjectByName("Hand_R")!];
+    }
     if (look.puddles) {
+      this.wet = look.puddles;
       this.mirror = new THREE.SkinnedMesh(body, new THREE.ShaderMaterial({
         vertexShader: MIRROR_VERTEX, fragmentShader: MIRROR_FRAGMENT, side: THREE.DoubleSide, transparent: true,
         uniforms: { ...this.uniforms, uWet: { value: look.puddles } },
@@ -382,6 +435,21 @@ export class FighterActor {
     this.castWait = 60;
   }
 
+  /** A technique takes over the whole body for a while; null hands it back. Returns whether this fighter knows the clip. */
+  perform(clip: string, t: number): boolean;
+  perform(clip: null): boolean;
+  perform(clip: string | null, t = 0) {
+    this.act = clip && this.actions.has(clip) ? { clip, t } : null;
+    return !!this.act;
+  }
+
+  /** The tip of the brush and where its hair is bound, in the world. */
+  brush(): { tip: THREE.Vector3; neck: THREE.Vector3 } | null {
+    if (!this.grip || !this.def.paints) return null;
+    const [tip, neck] = this.grip.brush();
+    return { tip: tip.clone(), neck: neck.clone() };
+  }
+
   /** Backwards from where the body faces: a hop that keeps the opponent in view, not a roll. */
   private hops(p: Pose) {
     return this.def.dodge !== "spin" && p.move === "dodge" && Math.cos(Math.atan2(p.vx, p.vz) - p.facing) < -0.5;
@@ -391,6 +459,7 @@ export class FighterActor {
   private pick(p: Pose): [string, number] {
     if (p.down) return ["Down", this.downT];
     if (p.stunned) return [this.hurt.clip, this.hurt.t];
+    if (this.act && !p.move) return [this.act.clip, this.act.t];
     if (p.move === "dodge") return [this.hops(p) ? "Hop" : "Dodge", p.t];
     if (p.move === "light") return this.airSwing ? ["Air1", (p.t * 10) / 8] : [`Light${p.combo + 1}`, p.t];
     if (p.move === "heavy") return [this.style.heavy, p.t];
@@ -448,6 +517,7 @@ export class FighterActor {
   private mood(p: Pose): Mood {
     if (this.voice) return this.voice === "whisper" ? "calm" : Math.floor(this.blinkT / 5) % 2 ? "shout" : this.voice === "shout" || this.voice === "cold" ? "focus" : "calm";
     if (p.down) return "out";
+    if (this.act && !p.move && !p.stunned) return this.act.clip === "Stroke" && this.act.t > 14 && this.act.t < 50 ? "shout" : "focus";
     if (p.stunned) return FACES[this.hurt.clip] ?? "pain";
     const a = attackOf(p.move, p.combo);
     if (a) return p.t > a.windup - 5 && p.t < a.windup + a.active + 6 ? "shout" : "focus";
@@ -552,7 +622,8 @@ export class FighterActor {
     const root = this.root;
     const floor = heightAt(root.position.x, root.position.z);
     const airborne = this.flying || !!p.tossed || root.position.y > floor + 0.08;
-    const grounded = !airborne && !p.down && (!p.move || p.move === "land" || p.move === "parry" || (p.move === "jump" && p.t <= JUMP_WIND) || (!!attackOf(p.move, p.combo) && p.move !== "chase" && p.move !== "air"));
+    const acting = !!this.act && !p.move && !p.stunned && !p.down;
+    const grounded = !acting && !airborne && !p.down && (!p.move || p.move === "land" || p.move === "parry" || (p.move === "jump" && p.t <= JUMP_WIND) || (!!attackOf(p.move, p.combo) && p.move !== "chase" && p.move !== "air"));
 
     // Leans into a turn, forward when setting off and back when braking.
     const steady = grounded && !p.stunned && (!p.move || p.move === "land");
@@ -599,12 +670,12 @@ export class FighterActor {
     this.fold.update(root.quaternion, flight, real);
     levelHead(this.head, new THREE.Vector3(0, 0, 1).applyQuaternion(root.quaternion), side * 0.65);
     if (grounded) this.feet.plant();
-    if (this.grip) this.hold(p, this.grip, real);
+    if (this.grip) this.hold(p, this.grip, real, acting);
     else this.hands(p);
   }
 
   /** The left hand stays where the clip has it on the staff, and in a climb the staff stands on one spot of the ground. */
-  private hold(p: Pose, grip: Grip, real: number) {
+  private hold(p: Pose, grip: Grip, real: number, acting: boolean) {
     if (this.def.dodge === "ram") {
       // Too short a pole to stand on: the free hand takes the rail.
       const hold = p.move !== "vault" ? 0 : p.t < 8 ? ramp(p.t, 0, 6) : 1 - ramp(p.t, 15, 20);
@@ -619,7 +690,7 @@ export class FighterActor {
       });
     } else grip.plant(0);
     // Sweeps and thrusts at arm's length; everything else keeps the full length.
-    grip.choke(p.gap, this.root, !p.stunned && !p.down && (!p.move || (!!attackOf(p.move, p.combo) && p.move !== "chase")), real);
+    grip.choke(p.gap, this.root, !acting && !p.stunned && !p.down && (!p.move || (!!attackOf(p.move, p.combo) && p.move !== "chase")), real);
     grip.left(real);
   }
 
@@ -678,7 +749,7 @@ export class FighterActor {
 
   /** Techniques can fire in the middle of a swing, so the gesture waits for the hands to be free. */
   private playCast(p: Pose, ticks: number, real: number) {
-    const free = !p.move && !p.stunned && !p.down;
+    const free = !p.move && !p.stunned && !p.down && !this.act;
     if (this.castWait > 0) {
       this.castWait -= ticks;
       if (free) {
@@ -749,6 +820,21 @@ export class FighterActor {
     this.tilt.position.x += (Math.random() - 0.5) * 2 * shake;
     this.squash *= Math.exp(-13 * real);
     this.tilt.scale.set(1 + this.squash * 0.06, 1 - this.squash * 0.08, 1 + this.squash * 0.06);
+  }
+
+  /** How strongly cursed energy shows on the body, and how brightly the eyes burn, 0 to 1. */
+  charge(power: number, eyes: number) {
+    this.power.value = power;
+    if (this.aura) this.aura.visible = power > 0.04;
+    this.uniforms.uEye.value.copy(this.energy).multiplyScalar(eyes * 2.4);
+  }
+  /** Both fists, in the world. */
+  hands3(out: THREE.Vector3[]) {
+    this.fists.forEach((f, i) => f.getWorldPosition(out[i]));
+  }
+  /** Standing in open water: everything mirrors, not only the puddles. */
+  flood(on: boolean) {
+    if (this.mirror) (this.mirror.material as THREE.ShaderMaterial).uniforms.uWet.value = on ? OPEN_WATER : this.wet;
   }
 
   show(on: boolean) {

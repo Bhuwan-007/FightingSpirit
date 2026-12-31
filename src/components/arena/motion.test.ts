@@ -238,15 +238,17 @@ describe("Quill's staff", () => {
     report("past the opponent", { most: Math.max(...past) });
     expect(Math.max(...past)).toBeLessThan(0.3);
   });
-  it("draws on the ground in a glide without sinking into it, and the head stays level", () => {
+  it("keeps both hands on the staff while they run and stand about, and the head stays level", () => {
     for (const run of [false, true]) {
       const tip: number[] = [];
       const head: number[] = [];
+      const slip: { off: number; hold: number }[] = [];
       film(180, () => ({ mx: 0.7, mz: -0.2, run }), ({ t, s, bone, actor }) => {
         if (t < 50) return;
         const f = s.fighters[0];
         if (Math.hypot(f.x, f.z) > 11) return;
         tip.push(actor["grip"]!.brush()[0].y - heightAt(f.x, f.z));
+        slip.push(actor["grip"]!.slip());
         head.push(bone("Head").y - f.y);
       }, (s) => {
         Object.assign(s.fighters[0], { x: -8, z: 5 });
@@ -254,7 +256,8 @@ describe("Quill's staff", () => {
       });
       report(run ? "sprint" : "glide", { low: Math.min(...tip), high: Math.max(...tip), bob: Math.max(...head) - Math.min(...head) });
       expect(Math.min(...tip)).toBeGreaterThan(-0.06);
-      expect(Math.max(...tip)).toBeLessThan(0.16);
+      expect(Math.max(...slip.map((x) => x.off))).toBeLessThan(0.03);
+      expect(Math.min(...slip.map((x) => x.hold))).toBeGreaterThan(0.95);
       expect(Math.max(...head) - Math.min(...head)).toBeLessThan(0.035);
     }
   });

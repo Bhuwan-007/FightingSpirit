@@ -1,10 +1,11 @@
 // A scripted opponent. It plays through the same Input as a person and
 // reacts late on purpose, so it can be fooled.
 import {
-  BLAST_SIZE, NO_INPUT, attackOf, bannedMove, canChase, canDodge, canJuggle, canParry, castOf, effectOf, isScrambled, sealedMove, techReady, TPS,
+  BLAST_SIZE, NO_INPUT, attackOf, bannedMove, canChase, canOpen, canDodge, canJuggle, canParry, castOf, chainOf, effectOf, flown, headOf, gradeOf, isScrambled, sealedMove, techReady, TPS,
   type Input, type Move, type Side, type State,
 } from "./sim";
-import { has, isAimed } from "./techniques";
+import { MAULS } from "./curses";
+import { flightTicks, has, isAimed, pathOf } from "./techniques";
 import { STAIR_FOOT_Z, STAIRS, standing, TERRACE_Z } from "./terrain";
 
 export type BotStyle = "rusher" | "keepaway" | "patient" | "dummy";
@@ -50,10 +51,12 @@ export interface Bot {
   /** the cast it last decided what to do about */
   seenCast: object | null;
   leaveT: number;
+  /** when to press again for a black blow, on the clock of its own swing */
+  tapT: number;
 }
 
 export function createBot(style: BotStyle, seed: number): Bot {
-  return { style, rand: rng(seed), plan: "circle", planT: 0, turn: 1, seenSwing: -1, dodgeAt: -1, parryAt: -1, followed: -1, pressT: 0, seenCast: null, leaveT: 0 };
+  return { style, rand: rng(seed), plan: "circle", planT: 0, turn: 1, seenSwing: -1, dodgeAt: -1, parryAt: -1, followed: -1, pressT: 0, seenCast: null, leaveT: 0, tapT: -1 };
 }
 
 function pickAttack(bot: Bot, s: State, side: Side): Move | null {
@@ -74,8 +77,8 @@ function worthIt(bot: Bot, s: State, side: Side, dist: number): boolean {
   if (has(t, "echo") && !me.history.some((f) => f.move === "light" || f.move === "heavy")) return false;
   if (has(t, "echo")) return dist < 5;
   // Healing at full health is wasted, unless there is more to it.
-  if (has(t, "heal") && t.effects.length === 1 && me.hp > 80) return false;
-  const near = isAimed(t) ? { burst: BLAST_SIZE.burst - 0.6, line: 7, spot: 9, all: 14 }[t.reach ?? "burst"] : 6;
+  if (has(t, "heal") && t.effects.length === 1 && !t.then && me.hp > 80) return false;
+  const near = isAimed(t) ? { burst: BLAST_SIZE.burst - 0.6, line: 7, spot: 9, all: 14, drawn: pathOf(t).from === "me" ? 8 : 12 }[t.reach ?? "burst"] : 6;
   return dist < near && (t.trigger !== "charge" || dist > 3.5 || isAimed(t)) && bot.rand() < 0.5;
 }
 
@@ -90,6 +93,26 @@ function evade(bot: Bot, s: State, side: Side, out: Input): boolean {
     bot.leaveT = bot.rand() < STYLE[bot.style].dodge ? c.delay - 4 - Math.floor(bot.rand() * 11) : -1;
   }
   if (bot.leaveT < 0) return false;
+  if (c.technique.reach === "drawn") {
+    // Follows the head with its eyes, and goes aside once it is about to arrive.
+    const step = 1 / flightTicks(c.technique);
+    const u = flown(c);
+    for (let k = 1; k <= 14; k++) {
+      const p = headOf(c, u + k * step);
+      if (u + k * step < 0 || u + k * step > 1 || Math.hypot(p.x - me.x, p.z - me.z) > 1.3) continue;
+      const q = headOf(c, u + (k - 1) * step);
+      const [ax, az] = [p.x - q.x, p.z - q.z];
+      const n = Math.hypot(ax, az) || 1;
+      out.mx = (az / n) * bot.turn;
+      out.mz = (-ax / n) * bot.turn;
+      if (k <= 7 && canDodge(s, side)) {
+        out.dodge = true;
+        bot.leaveT = -1;
+      }
+      return true;
+    }
+    return false;
+  }
   const reach = c.technique.reach ?? "burst";
   const at = reach === "burst" ? s.fighters[c.owner] : c;
   const dx = me.x - at.x;
@@ -111,7 +134,7 @@ function evade(bot: Bot, s: State, side: Side, out: Input): boolean {
 }
 
 /** Where to walk to reach the opponent: straight there, or by the stairs when they are above or it wants the high ground. */
-function route(s: State, side: Side, climb: boolean): { x: number; z: number } {
+export function route(s: State, side: Side, climb: boolean): { x: number; z: number } {
   const me = s.fighters[side];
   const foe = s.fighters[side === 0 ? 1 : 0];
   const above = foe.stoodAt > me.stoodAt + 0.3; // not fooled by someone in mid-air
@@ -125,7 +148,7 @@ function route(s: State, side: Side, climb: boolean): { x: number; z: number } {
 }
 
 /** Bends a walking direction around any prop in the way. */
-function around(s: State, side: Side, out: Input) {
+export function around(s: State, side: Side, out: Input) {
   const me = s.fighters[side];
   const len = Math.hypot(out.mx, out.mz);
   if (len < 0.1) return;
@@ -200,6 +223,40 @@ export function think(bot: Bot, s: State, side: Side): Input {
     return out;
   }
 
+  if (me.move === "heavy" && me.t === bot.tapT) out.heavy = true;
+  const open = s.domain;
+  // The best answer to a domain, open or about to be, is one's own.
+  if ((s.opening ? s.opening.owner !== side && s.opening.t > 10 : open) && canOpen(s, side) && !me.move && me.stun === 0 && foe.move === null && bot.rand() < 0.05) {
+    out.domain = true;
+    return out;
+  }
+  if (open && !s.clash && open.owner !== side && !me.move && me.stun === 0 && dist > 2.4 && me.energy > 20 && bot.planT % 60 > 12) {
+    // Out of reach of the caster, so it holds a shell instead of running into the cuts.
+    if (st.dodge > 0.5 || me.hp < 30) {
+      out.focus = true;
+      bot.planT--;
+      if (bot.planT > 0) return out;
+    }
+  }
+  // Goes on with a chain of its own when they are close enough, and stays out of a trap it has noticed.
+  if (chainOf(s, side)?.when === "again" && !me.move && me.stun === 0 && dist < 6 && bot.rand() < 0.06) {
+    out.tech = true;
+    return out;
+  }
+  if (chainOf(s, side === 0 ? 1 : 0)?.when === "near" && !me.move && me.stun === 0 && dist < 4.5 && st.dodge > 0.5 && bot.style !== "rusher") {
+    out.mx = -dx / dist;
+    out.mz = -dz / dist;
+    return out;
+  }
+  if (canOpen(s, side) && !me.move && me.stun === 0 && dist > 2.2 && foe.move === null && bot.rand() < 0.03) {
+    out.domain = true;
+    return out;
+  }
+  if (!open && dist > 5 && !me.move && me.stun === 0 && bot.plan !== "close" && gradeOf(me) < 2 && !foe.move) {
+    out.focus = true;
+    if (--bot.planT > 0) return out;
+  }
+
   if (--bot.planT <= 0) {
     bot.planT = 15 + Math.floor(bot.rand() * 25);
     bot.turn = bot.rand() < 0.5 ? 1 : -1;
@@ -207,7 +264,7 @@ export function think(bot: Bot, s: State, side: Side): Input {
     const losing = !confused && me.hp < foe.hp - 15;
     const attack = Math.min(0.95, st.attack + (foeExposed || mine ? 0.25 : 0) + (losing ? 0.1 : 0) - (confused ? 0.1 : 0));
     bot.plan = r < attack ? "close" : r < attack + st.retreat ? "back" : "circle";
-    if ((me.technique?.trigger === "press" || me.technique?.trigger === "charge") && techReady(s, side) && worthIt(bot, s, side, dist)) out.tech = true;
+    if ((me.technique?.trigger === "press" || me.technique?.trigger === "charge") && techReady(s, side) && !(me.technique.domain && gradeOf(me) === 3 && !me.opened) && worthIt(bot, s, side, dist)) out.tech = true;
   }
 
   if (!me.move && me.stun === 0 && evade(bot, s, side, out)) return out;
@@ -219,6 +276,16 @@ export function think(bot: Bot, s: State, side: Side): Input {
     // A parry is a guess at the timing, so it is sometimes early or late.
     if (bot.rand() < st.parry * (foe.move === "heavy" ? 1 : 0.25)) bot.parryAt = s.tick + (foe.move === "heavy" ? 10 + Math.floor(bot.rand() * 18) : 2);
     else if (bot.rand() < chance) bot.dodgeAt = s.tick + (foe.move === "heavy" ? 15 + Math.floor(bot.rand() * 10) : 7);
+  }
+  if (foe.move === "maul" && foe.swing !== bot.seenSwing) {
+    bot.seenSwing = foe.swing;
+    const m = MAULS[foe.combo];
+    // Judged by eye like any other blow: how long until it arrives, give or take.
+    const eta = m.windup + (m.rush ? Math.max(0, dist - m.range) / m.rush * TPS : 0) + (m.shots ? dist / m.shots.speed * TPS : 0) + (m.burst ? m.burst.wait : 0);
+    if (dist < m.far + 1.5) {
+      if (!m.burst && bot.rand() < st.parry) bot.parryAt = s.tick + Math.max(1, Math.round(eta - 9 + bot.rand() * 10));
+      else if (bot.rand() < st.dodge) bot.dodgeAt = s.tick + Math.max(1, Math.round(eta - 11 + bot.rand() * 10));
+    }
   }
   if (foe.move === "chase" && foe.swing !== bot.seenSwing) {
     bot.seenSwing = foe.swing;
@@ -255,8 +322,10 @@ export function think(bot: Bot, s: State, side: Side): Input {
       out.mz = nx * bot.turn;
       return out;
     }
-    if (move === "heavy") out.heavy = true;
-    else out.light = true;
+    if (move === "heavy") {
+      out.heavy = true;
+      bot.tapT = bot.rand() < 0.12 ? 23 : -1;
+    } else out.light = true;
     bot.pressT = 14 + Math.floor(bot.rand() * 22);
   }
 

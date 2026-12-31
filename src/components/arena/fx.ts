@@ -85,6 +85,12 @@ class Sheet {
     if (l.lie === "upright") Q.setFromAxisAngle(Y, p.turn);
     else {
       Q.copy(camera.quaternion);
+      if (at.way && l.at === "path" && l.motion !== "shoot" && (l.shape === "chain" || POINTS.has(l.shape))) {
+        // Lies along the bend it belongs to.
+        const u = (i + 0.5) / l.count, [a, b] = [at.way.at(u - 0.01), at.way.at(u + 0.01)];
+        P.set(b.x - a.x, 0, b.z - a.z);
+        roll = Math.atan2(-P.dot(RIGHT.setFromMatrixColumn(camera.matrixWorld, 0)), P.dot(UP.setFromMatrixColumn(camera.matrixWorld, 1)));
+      }
       if (POINTS.has(l.shape) && (l.motion === "shoot" || ((l.motion === "burst" || l.motion === "gather") && l.count > 1))) {
         // Points the way it flies, as seen on the screen.
         const next = place(l, i, age + 0.02, at, false);
@@ -195,10 +201,14 @@ export class LookPlayer {
   private linger = 0;
   private last: Record<"start" | "land", number>;
 
-  constructor(look: Look) {
-    this.sheets = look.layers.map((l) => new Sheet(l));
-    this.domain = look.world ? new Domain(look.world, look.layers[look.world.mark]) : null;
-    const last = (when: Moment) => Math.max(0, ...look.layers.filter((l) => l.when === when).map(ends));
+  private way: Scene["way"] = null;
+
+  /** `step`: which step of a chain this plays, from 0. The first one also brings the world. */
+  constructor(look: Look, step = 0) {
+    const layers = look.layers.filter((l) => !l.step || l.step === step + 1);
+    this.sheets = layers.map((l) => new Sheet(l));
+    this.domain = look.world && step === 0 ? new Domain(look.world, look.layers[look.world.mark]) : null;
+    const last = (when: Moment) => Math.max(0, ...layers.filter((l) => l.when === when).map(ends));
     this.last = { start: last("start"), land: last("land") };
     // Later layers are drawn over earlier ones.
     this.sheets.forEach((s, i) => (s.mesh.renderOrder += i * 0.05));
@@ -207,12 +217,14 @@ export class LookPlayer {
   }
 
   /** Used: the opening layers play towards where it is going to land. */
-  begin(target: Spot) {
+  begin(target: Spot, way: Scene["way"] = null) {
+    this.way = way;
     this.ages.start = 0;
     this.spots.start = this.spots.during = { ...target };
     this.linger = 2.5;
   }
-  land(at: Spot) {
+  land(at: Spot, until?: number) {
+    if (this.way && until !== undefined) this.way.until = until;
     this.ages.land = 0;
     this.spots.land = this.spots.during = { ...at };
     this.linger = 2.5;
@@ -227,11 +239,11 @@ export class LookPlayer {
     this.ages.during = running ? (this.ages.during ?? 0) + dt : null;
     for (const when of ["start", "land"] as const) {
       const age = this.ages[when];
-      if (age !== null) this.ages[when] = age + dt > this.last[when] ? null : age + dt;
+      if (age !== null) this.ages[when] = age + dt > this.last[when] + (when === "start" && this.way ? this.way.from + this.way.run : 0) ? null : age + dt;
     }
     if (!coming && !running) this.linger -= dt;
     this.domain?.update(coming || running || this.linger > 0, dt);
-    for (const s of this.sheets) s.draw(this.ages[s.l.when], { me, foe, target: this.spots[s.l.when] }, s.l.when === "during", camera);
+    for (const s of this.sheets) s.draw(this.ages[s.l.when], { me, foe, target: this.spots[s.l.when], way: s.l.when === "start" ? this.way : null }, s.l.when === "during", camera);
   }
 
   show(on: boolean) {

@@ -1,8 +1,11 @@
 "use client";
 
+import { CityMap } from "./CityMap";
 import { useSyncExternalStore } from "react";
 import type { Side } from "@/game/sim";
+import { GRADES, growthOf } from "@/game/techniques";
 import type { FighterView, GameController, View } from "./controller";
+import { Earned } from "./Progress";
 import { COLORS } from "./Scene";
 
 /** Slow, repeatable noise for a scrambled HUD. Changes 3 times a second, so it never strobes. */
@@ -25,7 +28,14 @@ function Bar({ value, color, flip, height }: { value: number; color: string; fli
 function progress(f: FighterView, foe: FighterView): string {
   const t = f.technique;
   if (!t) return "";
+  if (f.shut) return `Opens for good at the level ${f.shut}`;
+  if (f.grade === 0) return `Locked: control ${Math.floor(f.control)} of ${GRADES[1].from}`;
   if (f.coming > 0) return `Lands in ${f.coming.toFixed(1)}s`;
+  if (f.next) {
+    const at = `Step ${f.next.step} of ${f.next.of}`;
+    const time = `${f.next.left.toFixed(1)}s`;
+    return f.next.armed ? `${at} in ${time}` : `${at}: ${{ dodge: "waits for a dodge", near: "waits within 3 m", again: "E goes on", always: "", hit: "", miss: "" }[f.next.when]}, ${time}`;
+  }
   if (f.active > 0) return `Active, ${f.active.toFixed(1)}s left`;
   if (f.cooldown > 0) return `Ready again in ${Math.ceil(f.cooldown)}s`;
   if (f.energy < f.cost) return `Needs ${f.cost} energy`;
@@ -45,15 +55,32 @@ function FighterPanel({ view, side, scrambled }: { view: View; side: Side; scram
   return (
     <div className={`min-w-0 flex-1 ${right ? "text-right" : ""}`}>
       <div className={`mb-1 flex items-baseline gap-3 ${right ? "flex-row-reverse" : ""}`}>
-        <span className="text-2xl font-black italic" style={{ color: COLORS[side] }}>{right ? "Bot" : "You"}</span>
-        <span className="text-xl font-black italic tabular-nums text-white">{scrambled ? "??" : Math.ceil(f.hp)}</span>
+        <span className="text-2xl font-black italic" style={{ color: COLORS[side] }}>{right ? view.foe : "You"}</span>
+        {right && view.foeGrade && <span className="text-base font-bold text-white">{view.foeGrade}</span>}
+        <span className="text-xl font-black italic tabular-nums text-white">{scrambled ? "??" : Math.ceil(f.life)}</span>
         {f.shield > 0 && <span className="text-base font-bold text-[#9fd8ff]">+{Math.ceil(f.shield)} shield</span>}
-        <span className="text-base text-white" aria-label={`${f.wins} rounds won`}>
+        {view.goal > 1 && <span className="text-base text-white" aria-label={`${f.wins} rounds won`}>
           {[0, 1].map((i) => (i < f.wins ? "◆" : "◇")).join(" ")}
-        </span>
+        </span>}
       </div>
       <Bar value={hp} color={COLORS[side]} flip={right} height="h-4" />
-      <div className="mt-1.5"><Bar value={energy} color="#e8d36a" flip={right} height="h-1.5" /></div>
+      {(!right || !view.foeGrade || f.technique) && <div className="mt-1.5"><Bar value={energy} color="#e8d36a" flip={right} height="h-1.5" /></div>}
+      {!(right && view.foeGrade) && <Control f={f} right={right} />}
+    </div>
+  );
+}
+
+/** How far control over cursed energy has come, with a mark at each grade. */
+function Control({ f, right }: { f: FighterView; right: boolean }) {
+  return (
+    <div className={`mt-1.5 flex items-center gap-2 ${right ? "flex-row-reverse" : ""}`} aria-label={`Control ${Math.floor(f.control)} of 100, ${GRADES[f.grade].name}`}>
+      <div className="relative h-1.5 w-full max-w-64 bg-black/70 ring-1 ring-white/25">
+        <div className={`h-full bg-[#b7a6ff] transition-[width] duration-150 ${right ? "ml-auto" : ""}`} style={{ width: `${f.control}%`, boxShadow: f.grade === 3 ? "0 0 12px 2px #7a5cff" : undefined }} />
+        {/* Beyond this the level does not reach yet. */}
+        {f.cap < 100 && <div className="absolute inset-y-0 bg-[repeating-linear-gradient(115deg,rgba(255,255,255,.28)_0_2px,transparent_2px_6px)]" style={right ? { left: 0, right: `${f.cap}%` } : { right: 0, left: `${f.cap}%` }} />}
+        {GRADES.slice(1, 3).map((g) => <span key={g.name} className="absolute inset-y-[-2px] w-0.5 bg-white" style={right ? { right: `${g.from}%` } : { left: `${g.from}%` }} />)}
+      </div>
+      <span className="text-sm font-bold text-[#d9d0ff]">{f.focusing ? "Focusing" : GRADES[f.grade].name}</span>
     </div>
   );
 }
@@ -63,13 +90,20 @@ function TechCard({ view, side, scrambled }: { view: View; side: Side; scrambled
   const t = f.technique;
   if (!t) return null;
   const mine = side === 0;
+  if (!mine && view.foeGrade) return null;
   return (
     <div className="w-64 rounded-md bg-[#14234a]/80 p-2.5 text-sm [text-shadow:none]">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-semibold" style={{ color: COLORS[side] }}>{t.name}</span>
         {mine && (t.trigger === "press" || t.trigger === "charge") && <kbd className="rounded bg-white/15 px-1.5 text-xs">E</kbd>}
       </div>
-      <p className="mt-1 text-slate-300">{mine ? t.rule : t.beat}</p>
+      <p className="mt-1 text-slate-300">{mine ? (f.shut ? "For now your energy goes into your fists: the more control, the harder they hit." : f.grade === 0 ? "Fight well, or hold V to focus, until you control your energy." : f.grade < 3 ? t.rule : growthOf(t)) : t.beat}</p>
+      {mine && t.domain && f.grade === 3 && (
+        <p className="mt-1.5 font-semibold text-[#ff8d99]">
+          <kbd className="mr-1.5 rounded bg-white/15 px-1.5 text-xs text-white">R</kbd>
+          {f.canOpen ? t.domain.name : f.opened ? "Domain used this round" : "Domain needs 80 energy"}
+        </p>
+      )}
       <p className="mt-1.5 tabular-nums text-slate-100">{scrambled ? "?????" : progress(f, view.fighters[mine ? 1 : 0])}</p>
     </div>
   );
@@ -100,6 +134,36 @@ export function CloseUp({ scene, skip = true }: { scene: NonNullable<View["scene
   );
 }
 
+/** A filmed technique: black bars, and its name when the brush goes up. */
+function Film({ film }: { film: NonNullable<View["film"]> }) {
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between text-white">
+      <div className="h-[10%] bg-black" />
+      <div className="relative h-[10%] bg-black">
+        {film.title && <p className="absolute bottom-full left-[6%] mb-[2%] font-serif text-[clamp(2rem,6vw,5.5rem)] font-semibold italic leading-none [text-shadow:0_2px_18px_rgba(0,0,0,.8)]">{film.title}{film.rule && <span className="mt-[0.5em] block font-sans text-[0.32em] font-normal not-italic">{film.rule}</span>}</p>}
+        <p className="absolute bottom-3 right-5 text-sm text-white/60">Space to skip</p>
+      </div>
+    </div>
+  );
+}
+
+/** Two domains, one ground: how much of it is whose. */
+function Clash({ clash }: { clash: NonNullable<View["clash"]> }) {
+  return (
+    <div className="absolute inset-x-0 top-[17%] mx-auto w-full max-w-2xl px-6" role="group" aria-label={`Domain clash. Your chance is ${clash.odds} percent`}>
+      <div className="flex items-baseline justify-between gap-4 font-serif text-2xl font-semibold italic">
+        <span className="min-w-0 flex-1" style={{ color: COLORS[0] }}>{clash.names[0]}</span>
+        <span className="font-sans text-3xl font-black tabular-nums">{clash.left.toFixed(1)}</span>
+        <span className="min-w-0 flex-1 text-right" style={{ color: COLORS[1] }}>{clash.names[1]}</span>
+      </div>
+      <div className="mt-1.5 flex h-3 overflow-hidden rounded-sm ring-2 ring-[#14234a]" style={{ background: COLORS[1] }}>
+        <div className="h-full border-r-4 border-white transition-[width] duration-200" style={{ width: `${clash.odds}%`, background: COLORS[0] }} />
+      </div>
+      <p className="mt-1.5 text-center text-base font-semibold tabular-nums">Your chance {clash.odds}%. Hits push the border, and so does energy</p>
+    </div>
+  );
+}
+
 const PROMPTS = {
   juggle: ["Light", "Leap up and hit them. Heavy blasts them away"],
   chase: ["Space", "Chase"],
@@ -119,23 +183,38 @@ export default function Hud({ game, aiming, onResume, onRematch, onMenu }: {
   const scrambled = me.scrambled;
   const over = view.phase === "matchEnd";
   const won = view.fighters[0].wins > view.fighters[1].wins;
+  if (view.film && !view.paused) return <Film film={view.film} />;
   if (view.scene && !view.paused) return <CloseUp scene={view.scene} />;
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-5 font-sans text-white [text-shadow:0_2px_0_#14234a,0_-1px_0_#14234a,1px_0_0_#14234a,-1px_0_0_#14234a,0_3px_8px_rgba(20,35,74,.45)]">
       <div className="mx-auto flex w-full max-w-5xl items-start gap-6">
         <FighterPanel view={view} side={0} scrambled={scrambled} />
         <div className="w-20 text-center">
-          <div className="text-5xl font-black italic tabular-nums">{scrambled ? "??" : view.clock}</div>
-          <div className="text-sm font-bold text-white">Round {view.round}</div>
+          {!view.city && <div className="text-5xl font-black italic tabular-nums">{scrambled ? "??" : view.clock}</div>}
+          {view.goal > 1 && <div className="text-sm font-bold text-white">Round {view.round}</div>}
         </div>
-        <FighterPanel view={view} side={1} scrambled={scrambled} />
+        {!view.city || view.city.near || view.domain ? <FighterPanel view={view} side={1} scrambled={scrambled} /> : <div className="flex-1" />}
       </div>
+      {view.city && (
+        <div className="absolute left-5 top-28 text-left">
+          <p className="font-serif text-2xl font-semibold italic text-[#e4dcff]">{view.city.place}</p>
+          <p className="text-base font-semibold tabular-nums">{view.city.beaten} exorcised{view.city.points > 0 && <> · +{view.city.points}</>} · {view.city.level}</p>
+          {view.city.hunters > 0 && <p className="mt-1 text-base font-bold text-[#ff97a2]">{view.city.hunters === 1 ? "Something is after you" : `${view.city.hunters} are after you`}</p>}
+        </div>
+      )}
 
-      <div className="pointer-events-none absolute inset-x-0 top-[17%] text-center" role="status">
-        {view.phase === "countdown" && <p className="text-6xl font-black italic">Round {view.round}</p>}
+      {view.clash && view.phase === "fight" && <Clash clash={view.clash} />}
+      {view.domain && !view.clash && view.phase === "fight" && (
+        <div className="absolute inset-x-0 top-[13.5%] text-center">
+          <p className="font-serif text-2xl font-semibold italic text-[#ff97a2]">{view.domain.name} <span className="tabular-nums text-white">{view.domain.left.toFixed(1)}</span></p>
+          <p className="text-base font-semibold">{view.domain.side === 0 ? "Keep them from hitting you: enough hits break it" : view.domain.shell ? "Your shell holds while you have energy" : "Hit its owner to break it, or hold V to shield yourself with energy"}</p>
+        </div>
+      )}
+      <div className={`pointer-events-none absolute inset-x-0 ${view.clash ? "top-[31%]" : "top-[21%]"} text-center`} role="status">
+        {view.phase === "countdown" && !view.city && <p className="text-6xl font-black italic">{view.goal > 1 ? `Round ${view.round}` : view.foe}</p>}
         {view.phase === "roundEnd" && (
           <p className="text-6xl font-black italic">
-            {view.roundWinner === null ? "Draw, replay the round" : view.roundWinner === 0 ? "You win the round" : "Bot wins the round"}
+            {view.city ? "You fall" : view.roundWinner === null ? "Draw, replay the round" : view.roundWinner === 0 ? (view.goal > 1 ? "You win the round" : "Exorcised") : `${view.foe} wins the round`}
           </p>
         )}
         {view.phase === "fight" && view.message && (
@@ -149,13 +228,13 @@ export default function Hud({ game, aiming, onResume, onRematch, onMenu }: {
       </div>
 
       {view.fighters[1].string > 1 && (
-        <p className="absolute left-6 top-[34%] text-5xl font-black italic tabular-nums" style={{ color: COLORS[0] }}>
+        <p className="absolute left-6 top-[42%] text-5xl font-black italic tabular-nums" style={{ color: COLORS[0] }}>
           {view.fighters[1].string} <span className="text-2xl text-white">hits</span>
         </p>
       )}
       {view.foeAt && (
         <p className={`absolute top-1/2 text-3xl font-black italic ${view.foeAt === "left" ? "left-5" : "right-5"}`} style={{ color: COLORS[1] }}>
-          {view.foeAt === "left" ? "◀ Bot" : "Bot ▶"}
+          {view.foeAt === "left" ? `◀ ${view.foe}` : `${view.foe} ▶`}
         </p>
       )}
 
@@ -180,22 +259,25 @@ export default function Hud({ game, aiming, onResume, onRematch, onMenu }: {
           <TechCard view={view} side={0} scrambled={scrambled} />
           <p className="hidden pb-1 text-center text-sm font-semibold text-white lg:block">
             {game.freeCamera && !aiming && !view.paused && <span className="mb-1 block text-lg">Click to aim with the mouse</span>}
-            WASD move · Shift sprint · C jump · Left click light · Right click heavy · Space dodge or chase · F parry · E technique
+            WASD move · Shift sprint · C jump · Left click light · Right click heavy · Space dodge or chase · F parry · E technique · Hold V focus{me.technique?.domain && " · R domain"}
             {game.freeCamera && <> · Q {view.locked ? "unlock camera" : "lock on"}</>} · Esc pause
           </p>
-          <TechCard view={view} side={1} scrambled={scrambled} />
+          {view.city ? <CityMap game={game} /> : <TechCard view={view} side={1} scrambled={scrambled} />}
         </div>
       </div>
 
       {(view.paused || over) && (
         <div className="pointer-events-auto absolute inset-0 grid place-items-center bg-black/60">
-          <div className="w-80 rounded-lg bg-[#1d2130] p-6 text-center ring-1 ring-white/15">
-            <h2 className="text-2xl font-semibold">{over ? (won ? "You win the match" : "Bot wins the match") : "Paused"}</h2>
+          <div className="max-h-[92dvh] w-96 overflow-y-auto rounded-lg [text-shadow:none] bg-[#1d2130] p-6 text-center ring-1 ring-white/15">
+            <h2 className="text-2xl font-semibold">{view.city ? (over ? `${view.foe} was too much` : "Paused") : over ? (won ? (view.foeGrade ? `${view.foe} is gone` : "You win the match") : view.foeGrade ? `${view.foe} got away` : `${view.foe} wins the match`) : "Paused"}</h2>
+            {view.city && over && <p className="mt-2 text-slate-200">You exorcised {view.city.beaten} {view.city.beaten === 1 ? "curse" : "curses"} and fell at {view.city.place}.</p>}
+            {over && view.result && <Earned result={view.result} />}
+            {over && !view.result && <p className="mt-2 text-sm text-slate-300">Practice earns no points.</p>}
             <div className="mt-5 flex flex-col gap-2">
               <button autoFocus className={PRIMARY} onClick={over ? onRematch : onResume}>
-                {over ? "Rematch" : "Resume"}
+                {over ? (view.city ? "Go back in" : view.foeGrade ? "Fight it again" : "Rematch") : "Resume"}
               </button>
-              <button className={SECONDARY} onClick={onMenu}>Change techniques</button>
+              <button className={SECONDARY} onClick={onMenu}>{view.city && !over ? "Leave the city" : "Back to the menu"}</button>
             </div>
           </div>
         </div>

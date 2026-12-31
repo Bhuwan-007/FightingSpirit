@@ -1,5 +1,6 @@
 // Dust thrown up by heavy feet: flat two-tone puffs that roll outwards, swell and break up.
 import * as THREE from "three";
+import { air } from "./light";
 
 const MOST = 72;
 const LIFE = 0.7;
@@ -16,6 +17,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0);
 }`;
 const FRAGMENT = /* glsl */ `
+uniform vec3 uNight;
 varying vec2 vAt;
 varying vec2 vLife;
 void main() {
@@ -26,7 +28,7 @@ void main() {
   float hole = smoothstep(0.35, 1.0, vLife.x) * 1.15;
   if (r > 1.0 || length(vAt - vec2(0.12, -0.22)) < hole) discard;
   vec3 c = mix(vec3(0.60, 0.56, 0.66), vec3(0.88, 0.84, 0.82), step(0.0, vAt.y + 0.35 * vAt.x + 0.08));
-  gl_FragColor = vec4(c, 0.78 * (1.0 - vLife.x * 0.6));
+  gl_FragColor = vec4(c * pow(dot(uNight, vec3(0.333)), 1.8), 0.78 * (1.0 - vLife.x * 0.6));
   #include <colorspace_fragment>
 }`;
 
@@ -43,7 +45,7 @@ export class Dust {
     const g = new THREE.PlaneGeometry(2, 2);
     this.life = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 2), 2);
     g.setAttribute("life", this.life);
-    this.mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false }), MOST);
+    this.mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({ uniforms: { uNight: air.uNight }, vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false }), MOST);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
   }

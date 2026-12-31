@@ -32,6 +32,10 @@ export interface FighterDef {
   staff: { butt: number; neck: number; tip: number } | null;
   /** the staff ends in a brush that paints */
   paints: boolean;
+  /** colours of the eyes, which burn when energy rises */
+  iris: string[];
+  /** other clothes for the same body */
+  outfits?: { id: string; name: string; url: string; ember: Record<string, [string, string]> }[];
   /** steps raise dust */
   heavy: boolean;
   /** what the bot wears: lit colour -> [lit, shadow] */
@@ -41,6 +45,29 @@ export interface FighterDef {
 const STEPS = {
   StepF: { far: 1.117, ticks: 24, duty: 0.55, speed: 2.4 },
   StepS: { far: 0.957, ticks: 24, duty: 0.55, speed: 2.2 },
+};
+
+const QUILL_ROBE_EMBER: Record<string, [string, string]> = {
+  "#efe7d8": ["#46548a", "#28305a"], // coat
+  "#b3a5b0": ["#28305a", "#28305a"], // folds
+  "#a3949f": ["#28305a", "#28305a"],
+  "#d2412f": ["#f0913f", "#a64a24"], // lining
+  "#e6dfe0": ["#33304a", "#1b1a2e"], // hair
+  "#ffffff": ["#7d86b8", "#7d86b8"], // hair shine
+  "#d9a648": ["#a9b8d8", "#56628c"], // metal
+  "#d8cdbf": ["#8791b4", "#525c86"], // wraps
+  "#cf3f2c": ["#e08a2c", "#e08a2c"], // eyes
+  "#8b2030": ["#8a4415", "#8a4415"],
+  "#5a1626": ["#4a2010", "#4a2010"],
+};
+const QUILL_STREET_EMBER: Record<string, [string, string]> = {
+  "#26242f": ["#3d2a2c", "#1d1216"], // coat
+  "#7c1626": ["#c98a35", "#7a4a1c"], // lining
+  "#e6dfe0": ["#33304a", "#1b1a2e"], // hair
+  "#ffffff": ["#7d86b8", "#7d86b8"], // hair shine
+  "#cf3f2c": ["#e08a2c", "#e08a2c"], // eyes
+  "#8b2030": ["#8a4415", "#8a4415"],
+  "#5a1626": ["#4a2010", "#4a2010"],
 };
 
 export const FIGHTERS = {
@@ -62,6 +89,7 @@ export const FIGHTERS = {
       "broken-hud": { idle: "IdleHud", heavy: "HeavyHud", cast: "CastHud" },
     },
     dodge: "roll",
+    iris: ["#18a99b", "#8ff5e2"],
     staff: null,
     paints: false,
     heavy: false,
@@ -83,8 +111,8 @@ export const FIGHTERS = {
   },
   quill: {
     name: "Quill",
-    about: "Calligrapher with a brush staff. Glides on level steps, turns on one foot and paints where they go.",
-    url: "/models/quill.glb",
+    about: "Calligrapher with ink-black hands. Glides on level steps, turns on one foot and paints where they go.",
+    url: "/models/quill-street.glb",
     gaits: {
       Walk: { far: 1.483, ticks: 36, duty: 0.58, speed: 1.9 },
       Run: { far: 4.909, ticks: 48, duty: 0.22, speed: 6 },
@@ -94,22 +122,15 @@ export const FIGHTERS = {
     },
     styles: { "": { idle: "Idle", heavy: "Heavy", cast: "Cast" } },
     dodge: "spin",
+    iris: ["#cf3f2c", "#ffab62"],
     staff: { butt: 1.02, neck: 0.84, tip: 1.2 },
     paints: true,
     heavy: false,
-    ember: {
-      "#efe7d8": ["#46548a", "#28305a"], // coat
-      "#b3a5b0": ["#28305a", "#28305a"], // folds
-      "#a3949f": ["#28305a", "#28305a"],
-      "#d2412f": ["#f0913f", "#a64a24"], // lining
-      "#e6dfe0": ["#33304a", "#1b1a2e"], // hair
-      "#ffffff": ["#7d86b8", "#7d86b8"], // hair shine
-      "#d9a648": ["#a9b8d8", "#56628c"], // metal
-      "#d8cdbf": ["#8791b4", "#525c86"], // wraps
-      "#cf3f2c": ["#e08a2c", "#e08a2c"], // eyes
-      "#8b2030": ["#8a4415", "#8a4415"],
-      "#5a1626": ["#4a2010", "#4a2010"],
-    },
+    outfits: [
+      { id: "street", name: "Black coat", url: "/models/quill-street.glb", ember: QUILL_STREET_EMBER },
+      { id: "robe", name: "Ink robe", url: "/models/quill.glb", ember: QUILL_ROBE_EMBER },
+    ],
+    ember: QUILL_STREET_EMBER,
   },
   toll: {
     name: "Toll",
@@ -125,6 +146,7 @@ export const FIGHTERS = {
     },
     styles: { "": { idle: "Idle", heavy: "Heavy", cast: "Cast" } },
     dodge: "ram",
+    iris: ["#e6a92f", "#ffe58a"],
     staff: { butt: 0.43, neck: 0.9, tip: 1.15 },
     paints: false,
     heavy: true,
@@ -145,5 +167,11 @@ export const FIGHTERS = {
   },
 } satisfies Record<string, FighterDef>;
 
+/** The fighter in one of their outfits. */
+export const dressed = (id: FighterId, outfit?: string): FighterDef => {
+  const def: FighterDef = FIGHTERS[id];
+  const o = def.outfits?.find((x) => x.id === outfit);
+  return o ? { ...def, url: o.url, ember: o.ember } : def;
+};
 export type FighterId = keyof typeof FIGHTERS;
 export const FIGHTER_IDS = Object.keys(FIGHTERS) as FighterId[];
